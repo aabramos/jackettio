@@ -96,10 +96,21 @@ export default class TorBox {
       }));
   }
 
-  // Hashes of the torrents already added to the TorBox account
-  async getOwnedHashes(){
+  /**
+   * Torrents already added to the TorBox account, by hash.
+   * ready: downloaded, plays instantly. files: [{name, path, size}]
+   * @returns {Promise<Map<string, {ready: boolean, files: Array}>>}
+   */
+  async getOwnedTorrents(){
     const list = await this.#listTorrents(false);
-    return new Set(list.map(torrent => `${torrent.hash || ''}`.toLowerCase()).filter(Boolean));
+    return new Map(list.filter(torrent => torrent.hash).map(torrent => [`${torrent.hash}`.toLowerCase(), {
+      ready: this.#isReady(torrent),
+      files: (torrent.files || []).map(file => ({
+        name: file.short_name || basename(file.name),
+        path: file.name,
+        size: file.size
+      }))
+    }]));
   }
 
   async getProgressTorrents(torrents){

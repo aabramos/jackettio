@@ -36,7 +36,7 @@
           </div>
           <div class="mb-3" v-if="!immulatableUserConfigKeys.includes('indexerTimeoutSec')">
             <label>Indexer Timeout</label>
-            <input type="number" v-model="form.indexerTimeoutSec" min="6" max="120" class="form-control">
+            <input type="number" v-model.number="form.indexerTimeoutSec" min="3" max="120" class="form-control">
             <small class="text-muted">Max execution time in seconds before timeout.</small>
           </div>
           <div class="mb-3" v-if="passkey && passkey.enabled">
@@ -74,7 +74,7 @@
           </div>
           <div class="mb-3" v-if="!immulatableUserConfigKeys.includes('maxFileSizeGb')">
             <label>Max file size (GB)</label>
-            <input type="number" v-model="form.maxFileSizeGb" min="0" step="0.5" class="form-control">
+            <input type="number" v-model.number="form.maxFileSizeGb" min="0" step="0.5" class="form-control">
             <small class="text-muted">Size of the played file (the episode inside a pack). 0 = no limit.</small>
           </div>
           <div class="mb-3 d-flex flex-row" v-if="!immulatableUserConfigKeys.includes('hideUncached')">
@@ -99,13 +99,13 @@
           </div>
           <div class="mb-3" v-if="!immulatableUserConfigKeys.includes('maxTorrents')">
             <label>Max Torrents in search</label>
-            <input type="number" v-model="form.maxTorrents" min="1" max="30" class="form-control">
+            <input type="number" v-model.number="form.maxTorrents" min="1" max="50" class="form-control">
             <small class="text-muted">A high number can significantly slow down the request</small>
           </div>
           <div class="mb-3" v-if="!immulatableUserConfigKeys.includes('priotizePackTorrents')">
             <label>Force include <small>n</small> series pack in search</label>
-            <input type="number" v-model="form.priotizePackTorrents" min="1" max="30" class="form-control">
-            <small class="text-muted">This could increase the chance of cached torrents. 2 is a good number</small>
+            <input type="number" v-model.number="form.priotizePackTorrents" min="0" max="30" class="form-control">
+            <small class="text-muted">This could increase the chance of cached torrents. 2 is a good number, 0 to disable.</small>
           </div>
           <div class="mb-3" v-if="!immulatableUserConfigKeys.includes('priotizeLanguages')">
             <label>Prioritize audio languages</label>

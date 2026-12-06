@@ -1,4 +1,5 @@
 import {setTimeout} from 'timers/promises';
+import {isIPv4, isIPv6} from 'node:net';
 
 export function numberPad(number, count){
   return `${number}`.padStart(count || 2, 0);
@@ -72,10 +73,33 @@ export function decodeUserConfig(value){
   const buffer = Buffer.from(`${value || ''}`, 'base64');
   let json = buffer.toString('utf8');
   // Configs created with btoa() are latin1 encoded
-  if(json.includes('�'))json = buffer.toString('latin1');
-  const userConfig = JSON.parse(json);
+  if(json.includes('\uFFFD'))json = buffer.toString('latin1');
+  // Keys that could change object prototypes are dropped
+  let userConfig;
+  try {
+    userConfig = JSON.parse(json, (key, value) => ['__proto__', 'constructor', 'prototype'].includes(key) ? undefined : value);
+  }catch(err){
+    throw new Error('Invalid user config');
+  }
   if(!userConfig || typeof userConfig !== 'object' || Array.isArray(userConfig)){
     throw new Error('Invalid user config');
   }
   return userConfig;
+}
+
+/**
+ * True for a public IP address, false for local network, loopback and invalid addresses.
+ */
+export function isPublicIp(ip){
+  ip = `${ip || ''}`.replace(/^::ffff:/i, '');
+  if(isIPv4(ip)){
+    const [a, b] = ip.split('.').map(Number);
+    return !(a == 10 || a == 127 || a == 0 || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31)
+      || (a == 192 && b == 168) || (a == 100 && b >= 64 && b <= 127) || a >= 224);
+  }
+  if(isIPv6(ip)){
+    const lower = ip.toLowerCase();
+    return !(lower == '::1' || lower == '::' || /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower));
+  }
+  return false;
 }

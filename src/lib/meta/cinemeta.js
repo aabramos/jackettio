@@ -78,7 +78,8 @@ export default class Cinemeta {
     }
 
     const url = `https://v3-cinemeta.strem.io${path}?${new URLSearchParams(opts.query).toString()}`;
-    const res = await fetch(url, opts);
+    // A request that never answers would block the addon: 30s maximum
+    const res = await fetch(url, {...opts, signal: AbortSignal.timeout(30e3)});
     data = await res.json();
 
     if(!res.ok){

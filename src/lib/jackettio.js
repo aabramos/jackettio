@@ -8,6 +8,7 @@ import * as jackett from './jackett.js';
 import * as debrid from './debrid.js';
 import * as torrentInfos from './torrentInfos.js';
 import {parseRelease, titleMatches, matchEpisode, locateEpisodeFile, applySeasonInference, absoluteEpisodeNumber, isVideoFile} from './releaseParser.js';
+import {sanitizeUserConfig} from './userConfig.js';
 
 // Indexer health: after several failed or slow searches in a row, an indexer is skipped for a while
 const indexerHealth = {};
@@ -22,8 +23,8 @@ function extractMediaInfo(name){
   const find = (patterns) => (patterns.find(([pattern]) => pattern.test(name)) || [null, ''])[1];
   return {
     codecInfo: find([
-      [/hevc|[xh]\.?265/i, 'H265'],
-      [/avc|[xh]\.?264/i, 'H264'],
+      [/\bhevc\b|\b[xh][ .]?265\b/i, 'H265'],
+      [/\bavc\b|\b[xh][ .]?264\b/i, 'H264'],
       [/\bav1\b/i, 'AV1']
     ]),
     sourceInfo: find([
@@ -98,6 +99,57 @@ function episodeTarget(metaInfos){
 // Releases without season information are shown after the verified ones, with a warning
 const VERIFIED_MATCHES = ['episode', 'pack'];
 
+// Last pack played by a user for a series, used for the next episodes
+const LAST_PACK_TTL = 7 * 86400;
+const lastPackKey = (userHash, seriesId) => `lastPack:1:${userHash}:${seriesId}`;
+
+function continuedFirst(torrents){
+  return torrents.filter(t => t.continued).concat(torrents.filter(t => !t.continued));
+}
+
+function isPack(torrent){
+  const videos = (files) => (files || []).filter(file => isVideoFile(file.name)).length;
+  return torrent.match == 'pack' || videos(torrent.infos?.files) > 1 || videos(torrent.cachedFiles) > 1;
+}
+
+/**
+ * Adds the pack played for the previous episode when the search did not return it,
+ * and marks it so it is shown first.
+ */
+async function addLastPlayedPack(torrents, metaInfos, target, debridInstance){
+  try {
+    const last = await cache.get(lastPackKey(await debridInstance.getUserHash(), metaInfos.id));
+    if(!last)return torrents;
+
+    let torrent = torrents.find(t => t.infos.infoHash == last.infoHash);
+    if(!torrent){
+      const infos = await torrentInfos.getById(last.torrentId).catch(() => null);
+      if(!infos)return torrents;
+      const item = Object.assign(jackett.createTorrentItem({
+        name: infos.name,
+        guid: `last:${infos.infoHash}`,
+        indexerId: 'previous episode',
+        size: infos.size,
+        link: infos.link,
+        infoHash: infos.infoHash,
+        magnetUrl: infos.magnetUrl,
+        type: infos.private ? 'private' : 'public'
+      }), {id: last.torrentId, infos});
+      item.parsed = applySeasonInference(parseRelease(item.name), target);
+      item.match = matchEpisode(item.parsed, target);
+      if(!item.match)return torrents;
+      item.unverified = !VERIFIED_MATCHES.includes(item.match);
+      if(infos.files?.length && !checkEpisodeFiles(item, infos.files, target))return torrents;
+      torrents = torrents.concat(item);
+      torrent = item;
+    }
+    torrent.continued = true;
+  }catch(err){
+    console.log(`${metaInfos.stremioId} : last pack : ${shortError(err)}`);
+  }
+  return torrents;
+}
+
 function ownedFirst(torrents){
   return torrents.filter(t => t.owned).concat(torrents.filter(t => !t.owned));
 }
@@ -144,10 +196,7 @@ function checkEpisodeFiles(torrent, files, target){
 }
 
 async function mergeDefaultUserConfig(userConfig){
-  config.immulatableUserConfigKeys.forEach(key => delete userConfig[key]);
-  userConfig = Object.assign({}, config.defaultUserConfig, userConfig);
-  userConfig = await updateUserConfigWithMediaFlowIp(userConfig);
-  return userConfig;
+  return updateUserConfigWithMediaFlowIp(sanitizeUserConfig(userConfig));
 }
 
 // Moves the items matching `filter` (max `max` items) to the top of the list
@@ -172,16 +221,32 @@ function isIndexerDisabled(indexerId){
 function recordIndexerResult(indexerId, {failed, error, duration}){
   const health = indexerHealth[indexerId] = indexerHealth[indexerId] || {failures: 0, disabledUntil: 0};
   const slow = duration > config.slowIndexerDuration;
+  health.lastDuration = duration;
   if(!failed && !slow){
     health.failures = 0;
+    health.lastSuccessAt = Date.now();
     return;
   }
   health.failures++;
+  health.lastFailureAt = Date.now();
+  health.lastError = failed ? error : `Slow answer: ${duration}ms`;
   console.log(`Indexer ${indexerId} ${failed ? `failed: ${error}` : `is slow: ${duration}ms`} (${health.failures}/${config.indexerFailureLimit})`);
   if(config.indexerFailureLimit > 0 && health.failures >= config.indexerFailureLimit && !health.disabledUntil){
     health.disabledUntil = Date.now() + config.indexerCooldownSec * 1000;
     console.log(`Indexer ${indexerId} skipped for ${Math.round(config.indexerCooldownSec / 60)} min`);
   }
+}
+
+// Health of the indexers and other sources, for the status page
+export function getIndexerHealth(){
+  return Object.fromEntries(Object.entries(indexerHealth).map(([id, health]) => [id, {
+    failures: health.failures,
+    skippedUntil: health.disabledUntil > Date.now() ? health.disabledUntil : 0,
+    lastError: health.lastError || '',
+    lastFailureAt: health.lastFailureAt || 0,
+    lastSuccessAt: health.lastSuccessAt || 0,
+    lastDuration: health.lastDuration || 0
+  }]));
 }
 
 // First line of an error, without the Jackett stack trace
@@ -223,7 +288,7 @@ async function selectIndexers(userConfig, type, stremioId){
     return availableIndexers;
   }
   if(indexers.length)return indexers;
-  throw new Error(`${stremioId} : No indexer configured in jackett`);
+  throw new Error('No indexer configured in Jackett');
 }
 
 /**
@@ -345,7 +410,11 @@ async function getTorrents(userConfig, metaInfos, debridInstance){
       return torrent.languages.find(lang => ['multi'].concat(priotizeLanguages).includes(lang.value));
     };
 
-    const indexers = await selectIndexers(userConfig, type, stremioId);
+    // When Jackett is down, the other sources (TorBox search) still give results
+    const indexers = await selectIndexers(userConfig, type, stremioId).catch(err => {
+      console.log(`${stremioId} : Jackett : ${shortError(err)}`);
+      return [];
+    });
     const sources = debridSearchSources(userConfig, metaInfos, debridInstance).filter(source => !isIndexerDisabled(source.id));
     console.log(`${stremioId} : ${indexers.length} indexers selected : ${indexers.map(indexer => indexer.title).join(', ')}`);
 
@@ -390,6 +459,10 @@ async function getTorrents(userConfig, metaInfos, debridInstance){
       torrents = torrents.filter(torrent => !torrent.infos.files?.length || checkEpisodeFiles(torrent, torrent.infos.files, target));
     }
 
+    if(type == 'series' && debridInstance){
+      torrents = await addLastPlayedPack(torrents, metaInfos, target, debridInstance);
+    }
+
     if(debridInstance && torrents.length){
 
       try {
@@ -397,13 +470,7 @@ async function getTorrents(userConfig, metaInfos, debridInstance){
         debridInstance.setStremioId?.(stremioId);
         const cachedTorrents = await debridInstance.getTorrentsCached(torrents);
 
-        cachedTorrents.forEach(torrent => {
-          torrent.isCached = true;
-          if(type == 'series' && !torrent.file && torrent.cachedFiles?.length){
-            // The cached torrent does not contain the episode
-            if(!checkEpisodeFiles(torrent, torrent.cachedFiles, target))torrent.invalid = true;
-          }
-        });
+        cachedTorrents.forEach(torrent => torrent.isCached = true);
 
       }catch(err){
 
@@ -416,6 +483,33 @@ async function getTorrents(userConfig, metaInfos, debridInstance){
           });
         }
 
+      }
+
+      // Torrents already in the debrid account: downloaded ones play instantly, like cached torrents
+      if(debridInstance.getOwnedTorrents){
+        try {
+          const owned = await debridInstance.getOwnedTorrents();
+          torrents.forEach(torrent => {
+            const item = owned.get(torrent.infos.infoHash);
+            if(!item)return;
+            torrent.owned = true;
+            if(item.ready && !torrent.isCached){
+              torrent.isCached = true;
+              if(item.files.length)torrent.cachedFiles = item.files;
+            }
+          });
+        }catch(err){
+          console.log(`${stremioId} : ${debridInstance.shortName} : owned torrents : ${shortError(err)}`);
+        }
+      }
+
+      if(type == 'series'){
+        torrents.forEach(torrent => {
+          // The cached torrent does not contain the episode
+          if(torrent.isCached && !torrent.file && torrent.cachedFiles?.length && !checkEpisodeFiles(torrent, torrent.cachedFiles, target)){
+            torrent.invalid = true;
+          }
+        });
       }
 
     }
@@ -440,20 +534,10 @@ async function getTorrents(userConfig, metaInfos, debridInstance){
         uncached = [];
       }
 
-      // Torrents already in the debrid account start instantly
-      if(debridInstance.getOwnedHashes){
-        try {
-          const owned = await debridInstance.getOwnedHashes();
-          torrents.forEach(torrent => torrent.owned = torrent.owned || owned.has(torrent.infos.infoHash));
-        }catch(err){
-          console.log(`${stremioId} : ${debridInstance.shortName} : owned torrents : ${shortError(err)}`);
-        }
-      }
-
       // Order: cached, then verified episode, then already in the account
       torrents = [].concat(
-        verifiedFirst(ownedFirst(priotizeItems(cached.sort(sortBy(...sortCached)), filterLanguage))),
-        verifiedFirst(ownedFirst(priotizeItems(uncached.sort(sortBy(...sortUncached)), filterLanguage)))
+        continuedFirst(verifiedFirst(ownedFirst(priotizeItems(cached.sort(sortBy(...sortCached)), filterLanguage)))),
+        continuedFirst(verifiedFirst(ownedFirst(priotizeItems(uncached.sort(sortBy(...sortUncached)), filterLanguage))))
       );
 
       // Progress is only shown for uncached torrents
@@ -567,6 +651,7 @@ function streamTitle(torrent, file, type){
     }
   }
 
+  if(torrent.continued)rows.push('▶️ Same release as your last episode');
   if(torrent.owned)rows.push('📥 Already in your debrid account');
   if(torrent.infoText)rows.push(`ℹ️ ${torrent.infoText}`);
 
@@ -606,7 +691,8 @@ export async function getStreams(userConfig, type, stremioId, publicUrl){
   }
 
   // The client IP is added again on each request
-  const {ip, ...urlUserConfig} = userConfig;
+  const urlUserConfig = {...userConfig};
+  delete urlUserConfig.ip;
   const encodedUserConfig = encodeUserConfig(urlUserConfig);
 
   return torrents.map(torrent => {
@@ -622,7 +708,8 @@ export async function getStreams(userConfig, type, stremioId, publicUrl){
       url: torrent.disabled ? '#' : `${publicUrl}/${encodedUserConfig}/download/${type}/${stremioId}/${torrent.id}/${encodeURIComponent(fileName)}`,
       infoHash: torrent.infos.infoHash,
       behaviorHints: {
-        bingeGroup: `${config.addonId}|${torrent.quality}`,
+        // Autoplay of the next episode keeps the same pack, or the same quality for single episodes
+        bingeGroup: type == 'series' && isPack(torrent) ? `${config.addonId}|${torrent.infos.infoHash}` : `${config.addonId}|${torrent.quality}`,
         filename: fileName,
         ...(file?.size ? {videoSize: file.size} : {})
       }
@@ -636,7 +723,8 @@ export async function getDownload(userConfig, type, stremioId, torrentId){
   userConfig = await mergeDefaultUserConfig(userConfig);
   const debridInstance = debrid.instance(userConfig);
   const infos = await torrentInfos.getById(torrentId);
-  const cacheKey = `download:3:${await debridInstance.getUserHash()}${userConfig.enableMediaFlow ? ':mfp' : ''}:${stremioId}:${torrentId}`;
+  const userHash = await debridInstance.getUserHash();
+  const cacheKey = `download:3:${userHash}${userConfig.enableMediaFlow ? ':mfp' : ''}:${stremioId}:${torrentId}`;
   let waitMs = 0;
 
   while(actionInProgress.getDownload[cacheKey]){
@@ -660,6 +748,11 @@ export async function getDownload(userConfig, type, stremioId, torrentId){
         if(userConfig.forceCacheNextEpisode){
           prepareNextEpisode(userConfig, metaInfos, debridInstance);
         }
+      }
+      // Remember the pack, so the next episodes are shown with the same release first
+      const parsed = applySeasonInference(parseRelease(infos.name), target);
+      if(matchEpisode(parsed, target) != 'episode' || infos.files?.filter(file => isVideoFile(file.name)).length > 1){
+        await cache.set(lastPackKey(userHash, parseStremioId(stremioId).id), {torrentId, infoHash: infos.infoHash}, {ttl: LAST_PACK_TTL});
       }
     }
 

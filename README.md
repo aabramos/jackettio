@@ -41,7 +41,16 @@ Anime packs are often named after a part, without season number (`Kiko's Curious
 
 - Cache check with the list of files, so the episode file is verified inside cached packs.
 - TorBox's own torrent index is searched together with Jackett (option in /configure, paid TorBox plans, `DEFAULT_TORBOX_SEARCH`). Its results are validated like the Jackett results.
-- Torrents already in your TorBox account are shown first among the other torrents of the same group, with `📥 Already in your debrid account`.
+- Torrents already in your TorBox account are marked `📥 Already in your debrid account`. Downloaded ones play instantly and are shown with the cached torrents (⚡), the others come first among the uncached torrents.
+
+## Watching a series
+
+- After you play an episode from a pack, the same pack is shown first for the next episodes (`▶️ Same release as your last episode`), even when the search does not return it. Same quality, audio and subtitles, and it starts instantly.
+- Packs use their own autoplay group (`bingeGroup`), so the player's autoplay continues with the same pack.
+
+## Languages
+
+Release names are checked for audio languages (flags in the stream description, and "Prioritize audio languages" in /configure). Portuguese from Portugal (`PT-PT`, `Português`) and Brazil (`PT-BR`, `Dublado`) are told apart, and `Dual` / `Dual Audio` count as multiple languages.
 
 ## Filters
 
@@ -49,9 +58,19 @@ Anime packs are often named after a part, without season number (`Kiko's Curious
 - Maximum size of the played file, the episode inside a pack (`DEFAULT_MAX_FILE_SIZE_GB`, 0 = no limit).
 - Dolby Vision, HDR10+, HDR10, HDR and 10-bit are shown in the stream description.
 
-## Healthcheck
+## Healthcheck and status page
 
-The Docker image has a healthcheck on `/health`: `docker ps` shows the container as `healthy` or `unhealthy`.
+- The Docker image has a healthcheck on `/health`: `docker ps` shows the container as `healthy` or `unhealthy`.
+- `/status` shows the state of the addon: Jackett connection, each indexer (OK, failing, skipped and until when, last error), the TorBox search and the cache. `/status.json` gives the same as JSON. It shows no secret; set `STATUS_PAGE=false` to disable it.
+
+## Recommended indexers
+
+Fewer good indexers are faster than many: about 6 to 8 is enough. Use `/status` to spot the ones that keep failing.
+
+- **Movies and series:** The Pirate Bay, Knaben (searches several sites, including 1337x), TheRARBG, TorrentGalaxy
+- **Series:** EZTV
+- **Anime:** Nyaa.si, plus Anime Tosho or SubsPlease
+- **Avoid:** indexers protected by Cloudflare without a working FlareSolverr (1337x), clones (kickasstorrents.*, ExtraTorrent.st), DHT indexes without categories (TorrentKitty, MagnetDownload, BTdirectory ...), and indexers that are not about video.
 
 ## StremThru
 
@@ -154,6 +173,12 @@ docker run --env-file .env \
     -d ghcr.io/aabramos/jackettio:latest
 ```
 
+`DATA_FOLDER=/data` is needed to keep the cache between restarts. If you mount a folder of the host instead of a volume (`-v /path/on/host:/data`), the addon runs as user 1000 in the container, so give it the folder first:
+
+```sh
+sudo chown -R 1000:1000 /path/on/host
+```
+
 ## Configuration
 
 Jackettio is designed for selfhosted, whether for personal or public use. As a server owner, effortlessly configure many settings with environment variables.
@@ -164,6 +189,13 @@ Jackettio is designed for selfhosted, whether for personal or public use. As a s
 - **StremThru:** `DEFAULT_USE_STREMTHRU=true` and `STREMTHRU_URL=http://your-stremthru:8080` to enable StremThru by default
 - **Cloudflare:** `TRUST_CF_IP_HEADER=true` only when the addon is behind Cloudflare (the client IP is read from `CF-Connecting-IP`)
 - And more ..., see all configurations in [config.js file](src/lib/config.js).
+
+## Security
+
+- The addon URL contains your configuration, including your debrid API key: don't share your manifest or stream links.
+- If you host a public instance, users can enter a StremThru or MediaFlow URL that the server will call. Lock these settings with `IMMULATABLE_USER_CONFIG_KEYS=useStremThru,stremthruUrl,enableMediaFlow,mediaflowProxyUrl`, and adjust `RATE_LIMIT_WINDOW` / `RATE_LIMIT_REQUEST`.
+- `/status` shows the indexers and their errors, nothing secret. Set `STATUS_PAGE=false` to hide it.
+- Only enable `TRUST_CF_IP_HEADER` behind Cloudflare.
 
 ## Development
 

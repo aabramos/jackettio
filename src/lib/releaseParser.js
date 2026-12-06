@@ -25,10 +25,10 @@ const NOISE_PATTERNS = [
 
 const VIDEO_EXTENSIONS = new Set(['3g2', '3gp', 'avi', 'flv', 'mkv', 'mk3d', 'mov', 'mp2', 'mp4', 'm4v', 'mpe', 'mpeg', 'mpg', 'mpv', 'webm', 'wmv', 'ogm', 'ts', 'm2ts']);
 
-export function normalizeTitle(str){
+function normalizeTitle(str){
   return `${str || ''}`
     .toLowerCase()
-    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/['’`]/g, '')
     .replace(/&/g, ' and ')
     .replace(/[^a-z0-9]+/g, ' ')
@@ -56,7 +56,8 @@ function uniqueSorted(values){
  */
 export function parseRelease(name){
 
-  const raw = ` ${`${name || ''}`.replace(/\.[a-z0-9]{2,4}$/i, (ext) => VIDEO_EXTENSIONS.has(ext.slice(1).toLowerCase()) ? '' : ext)} `;
+  // Release names are short: longer strings are cut (protects the regular expressions)
+  const raw = ` ${`${name || ''}`.slice(0, 400).replace(/\.[a-z0-9]{2,4}$/i, (ext) => VIDEO_EXTENSIONS.has(ext.slice(1).toLowerCase()) ? '' : ext)} `;
   // Spaced version: dots and underscores are separators in release names
   const spaced = raw.replace(/[._]/g, ' ').replace(/\s+/g, ' ');
 
@@ -206,7 +207,7 @@ export function absoluteEpisodeNumber(episodes, season, episode){
  * ("Kiko's Curious Journey Silver is Unbending" -> the season named "Silver is Unbending").
  * Needs season names (TMDB metadata). Returns 0 when unknown.
  */
-export function inferSeason(releaseTitle, target){
+function inferSeason(releaseTitle, target){
   const seasonNames = Object.entries(target.seasonNames || {});
   if(!seasonNames.length)return 0;
   const seriesWords = new Set((target.names || []).flatMap(titleTokens));

@@ -1,4 +1,3 @@
-import crypto from 'crypto';
 import path from 'path';
 import { writeFile, readFile, mkdir, readdir, unlink, stat } from 'node:fs/promises';
 import parseTorrent from 'parse-torrent';
@@ -7,10 +6,15 @@ import cache from './cache.js';
 import config from './config.js';
 
 const TORRENT_FOLDER = `${config.dataFolder}/torrents`;
+// .torrent files are kept 7 days (downloaded again when needed)
 const CACHE_FILE_DAYS = 7;
+// Torrent infos are kept 30 days: stream links stay valid that long
+const INFOS_DAYS = 30;
+// A .torrent file is a few hundred KB: bigger answers are not torrent files
+const MAX_TORRENT_FILE_BYTES = 10 * 1024 * 1024;
 
 export async function createTorrentFolder(){
-  return mkdir(TORRENT_FOLDER).catch(() => false);
+  return mkdir(TORRENT_FOLDER, {recursive: true}).catch(err => console.log(`Failed to create ${TORRENT_FOLDER}: ${err.message}`));
 }
 
 export async function cleanTorrentFolder(){
@@ -50,9 +54,8 @@ export async function get({link, id, magnetUrl, infoHash, name, size, type}){
       const buffer = await downloadTorrentFile({link, id, torrentLocation});
       parseInfos = await parseTorrent(new Uint8Array(buffer));
 
-      if(!parseInfos.private){
-        magnetUrl = toMagnetURI(parseInfos);
-      }
+      // Private torrents are sent to the debrid as .torrent files (passkey in the trackers), never as magnets
+      magnetUrl = parseInfos.private ? '' : toMagnetURI(parseInfos);
 
     }catch(err){
 
@@ -125,7 +128,7 @@ export async function getById(id){
 async function setById(id, infos){
 
   const cacheKey = `torrentInfos:${id}`;
-  await cache.set(cacheKey, infos, {ttl: 86400*CACHE_FILE_DAYS});
+  await cache.set(cacheKey, infos, {ttl: 86400*INFOS_DAYS});
 
   return infos;
 
@@ -159,7 +162,14 @@ async function downloadTorrentFile({link, id, torrentLocation}){
     throw new Error(`Invalid status: ${res.status}`);
   }
 
+  if(parseInt(res.headers.get('content-length')) > MAX_TORRENT_FILE_BYTES){
+    throw new Error(`Torrent file too big: ${res.headers.get('content-length')} bytes`);
+  }
+
   const buffer = await res.arrayBuffer();
+  if(buffer.byteLength > MAX_TORRENT_FILE_BYTES){
+    throw new Error(`Torrent file too big: ${buffer.byteLength} bytes`);
+  }
   if(torrentLocation){
     await writeFile(torrentLocation, new Uint8Array(buffer)).catch(err => console.log(`Failed to save torrent file: ${err.message}`));
   }

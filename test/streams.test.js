@@ -130,8 +130,12 @@ globalThis.fetch = async (input, init = {}) => {
       return json({success: true, data});
     }
     if(route == '/torrents/mylist' && !url.searchParams.get('id')){
-      // The single S02E02 release is already in the account
-      return json({success: true, data: [{id: 7, hash: hash(RELEASES[4]), download_finished: true, download_present: true}]});
+      // In the account: the single S02E02 release (downloaded) and the TorBox-only release (downloading)
+      return json({success: true, data: [
+        {id: 7, hash: hash(RELEASES[4]), download_finished: true, download_present: true,
+          files: [{id: 0, name: 'Crowns/The.Crowns.of.Dawn.S02E02.1080p.HEVC.mkv', short_name: 'The.Crowns.of.Dawn.S02E02.1080p.HEVC.mkv', size: 9e8}]},
+        {id: 8, hash: hash(TORBOX_ONLY), download_finished: false, download_present: false, progress: 0.4, files: []}
+      ]});
     }
     if(route == '/torrents/createtorrent'){
       return json({success: true, data: {torrent_id: 42, hash: hash(RELEASES[5])}});
@@ -151,6 +155,8 @@ globalThis.fetch = async (input, init = {}) => {
 };
 
 const jackettio = await import('../src/lib/jackettio.js');
+const torrentInfos = await import('../src/lib/torrentInfos.js');
+const {default: cache} = await import('../src/lib/cache.js');
 
 const userConfig = {
   debridId: 'torbox',
@@ -176,7 +182,8 @@ test('series streams only contain releases with the requested episode', async ()
   assert.equal(pack.behaviorHints.filename, 'The.Crowns.of.Dawn.S02E02.1080p.mkv');
 
   const single = streams.find(stream => stream.title.startsWith(RELEASES[4]));
-  assert.match(single.name, /^\[TB⬇️\]/);
+  // Already downloaded in the account: instant
+  assert.match(single.name, /^\[TB⚡\]/);
 
   // User config in URLs is base64url (no "/" or "+") and the client IP is not stored
   const encoded = new URL(pack.url).pathname.split('/')[1];
@@ -195,6 +202,33 @@ test('download picks the episode file inside the season pack', async () => {
   const url = await jackettio.getDownload({...userConfig}, 'series', 'tt99999902:2:2', torrentId);
   // File index 1 is S02E02 in the TorBox file list
   assert.equal(url, 'https://cdn.torbox.test/42/1');
+});
+
+test('next episode: the pack played for the previous episode comes first', async () => {
+  // The previous test played S02E02 from the RELEASES[5] season pack
+  const streams = await jackettio.getStreams({...userConfig}, 'series', 'tt99999902:2:3', 'http://addon.test');
+  assert.ok(streams[0].title.startsWith(RELEASES[5]), streams[0].title);
+  assert.match(streams[0].title, /▶️ Same release as your last episode/);
+  assert.match(streams[0].title, /📄 The\.Crowns\.of\.Dawn\.S02E03\.1080p\.mkv/);
+  // Autoplay keeps the same pack
+  assert.equal(streams[0].behaviorHints.bingeGroup, `community.stremio.jackettio|${hash(RELEASES[5])}`);
+  const single = streams.find(stream => !stream.title.includes('▶️') && / S02E03 /.test(stream.title));
+  if(single)assert.doesNotMatch(single.behaviorHints.bingeGroup, /[0-9a-f]{40}/);
+});
+
+test('next episode: the previous pack is added even when the search does not return it', async () => {
+  const name = 'Crowns of Dawn S02 2160p REMUX PREVIOUS';
+  const infoHash = hash(name);
+  const infos = await torrentInfos.get({id: 'previous-pack', name, size: 5e10, type: 'public', magnetUrl: `magnet:?xt=urn:btih:${infoHash}&dn=x`});
+  const userHash = crypto.createHash('md5').update(userConfig.debridApiKey).digest('hex');
+  await cache.set(`lastPack:1:${userHash}:tt99999902`, {torrentId: infos.id, infoHash}, {ttl: 60});
+
+  const streams = await jackettio.getStreams({...userConfig}, 'series', 'tt99999902:2:4', 'http://addon.test');
+  const previous = streams.find(stream => stream.title.startsWith(name));
+  assert.ok(previous, 'previous pack missing');
+  assert.match(previous.title, /▶️ Same release as your last episode/);
+  assert.match(previous.url, /\/previous-pack\//);
+  assert.equal(streams.find(stream => stream.name.includes('⬇️')), previous);
 });
 
 test('anime: part-named packs are shown as unverified after verified releases', async () => {
@@ -228,10 +262,16 @@ test('TorBox search results are merged and validated like Jackett results', asyn
   assert.ok(!withoutSearch.some(stream => stream.title.startsWith(TORBOX_ONLY)));
 });
 
-test('torrents already in the TorBox account come first among uncached torrents', async () => {
+test('torrents in the TorBox account: downloaded ones are instant, others come first among uncached', async () => {
   const streams = await jackettio.getStreams({...userConfig}, 'series', 'tt99999902:2:2', 'http://addon.test');
-  const owned = streams.find(stream => stream.title.startsWith(RELEASES[4]));
-  assert.match(owned.title, /📥 Already in your debrid account/);
-  const firstUncached = streams.find(stream => stream.name.includes('⬇️'));
-  assert.equal(firstUncached, owned);
+
+  const downloaded = streams.find(stream => stream.title.startsWith(RELEASES[4]));
+  assert.match(downloaded.name, /⚡/);
+  assert.match(downloaded.title, /📥 Already in your debrid account/);
+  assert.match(downloaded.title, /📄 The\.Crowns\.of\.Dawn\.S02E02\.1080p\.HEVC\.mkv/);
+
+  const downloading = streams.find(stream => stream.title.startsWith(TORBOX_ONLY));
+  assert.match(downloading.name, /⬇️/);
+  // First uncached torrent, after the release of the previous episode (set by an earlier test)
+  assert.equal(streams.find(stream => stream.name.includes('⬇️') && !stream.title.includes('▶️')), downloading);
 });

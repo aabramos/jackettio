@@ -151,7 +151,8 @@ export default class RealDebrid {
     }
 
     const url = `https://api.real-debrid.com/rest/1.0${path}?${new URLSearchParams(opts.query).toString()}`;
-    const res = await fetch(url, opts);
+    // A request that never answers would block the addon: 30s maximum
+    const res = await fetch(url, {...opts, signal: AbortSignal.timeout(30e3)});
     let data;
 
     try {

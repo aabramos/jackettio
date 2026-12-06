@@ -31,10 +31,12 @@ export default class AllDebrid {
   }
 
   async getProgressTorrents(torrents){
-    const res = await this.#request('GET', '/magnet/status');
-    return res.data.magnets.reduce((progress, magnet) => {
-      progress[magnet.hash] = {
-        percent: magnet.processingPerc || 0,
+    const res = await this.#request('POST', '/magnet/status', {version: 'v4.1'});
+    const magnets = Array.isArray(res.data?.magnets) ? res.data.magnets : Object.values(res.data?.magnets || {});
+    return magnets.reduce((progress, magnet) => {
+      const percent = magnet.processingPerc ?? (magnet.size ? Math.round((magnet.downloaded || 0) / magnet.size * 100) : 0);
+      progress[`${magnet.hash || ''}`.toLowerCase()] = {
+        percent: percent || 0,
         speed: magnet.downloadSpeed || 0
       }
       return progress;
@@ -73,28 +75,46 @@ export default class AllDebrid {
 
   async #getFilesFromTorrent(id){
 
-    const query = {id};
-    let torrent = (await this.#request('GET', '/magnet/status', {query})).data.magnets;
+    // v4/magnet/status is deprecated: v4.1/magnet/status gives the status, v4/magnet/files the files
+    const statusBody = new FormData();
+    statusBody.append('id', id);
+    const status = (await this.#request('POST', '/magnet/status', {version: 'v4.1', body: statusBody})).data?.magnets;
+    const magnet = Array.isArray(status) ? status[0] : status;
 
-    if(torrent.status != 'Ready'){
+    if(!magnet || (magnet.status != 'Ready' && magnet.statusCode != 4)){
       throw new Error(ERROR.NOT_READY);
     }
 
-    return torrent.links.map((file, index) => {
-      return {
-        name: file.filename,
-        size: file.size,
-        id: `${torrent.id}:${index}`,
-        url: file.link,
-        ready: true
-      };
-    });
+    let files;
+    if(Array.isArray(magnet.links) && magnet.links.length){
+      // Former format, links listed in the status
+      files = magnet.links.map(link => ({name: link.filename, path: link.filename, size: link.size, url: link.link}));
+    }else{
+      const filesBody = new FormData();
+      filesBody.append('id[]', id);
+      const res = await this.#request('POST', '/magnet/files', {body: filesBody});
+      const item = (res.data?.magnets || []).find(m => `${m.id}` == `${id}`) || res.data?.magnets?.[0];
+      if(!item || item.error){
+        throw new Error(item?.error?.message || ERROR.NOT_READY);
+      }
+      files = flattenFiles(item.files || []);
+    }
+
+    return files.map((file, index) => ({
+      name: file.name,
+      path: file.path,
+      size: file.size,
+      id: `${magnet.id || id}:${index}`,
+      url: file.url,
+      ready: true
+    }));
 
   }
 
   async #request(method, path, opts){
 
     opts = opts || {};
+    const version = opts.version || 'v4';
     opts = Object.assign(opts, {
       method,
       headers: Object.assign({
@@ -108,9 +128,9 @@ export default class AllDebrid {
       }, opts.query || {})
     });
 
-    const url = `https://api.alldebrid.com/v4${path}?${new URLSearchParams(opts.query).toString()}`;
-    const res = await fetch(url, opts);
-    const data = await res.json();
+    const url = `https://api.alldebrid.com/${version}${path}?${new URLSearchParams(opts.query).toString()}`;
+    const res = await fetch(url, {method: opts.method, headers: opts.headers, body: opts.body, signal: AbortSignal.timeout(30e3)});
+    const data = await res.json().catch(() => ({status: 'error', error: {code: `HTTP_${res.status}`}}));
 
     if(data.status != 'success'){
       switch(data.error?.code || ''){
@@ -132,4 +152,11 @@ export default class AllDebrid {
 
   }
 
+}
+
+// Files tree of /magnet/files: folders {n, e: [children]}, files {n: name, s: size, l: link}
+function flattenFiles(nodes, prefix = ''){
+  return nodes.flatMap(node => Array.isArray(node.e)
+    ? flattenFiles(node.e, `${prefix}${node.n}/`)
+    : [{name: node.n, path: `${prefix}${node.n}`, size: node.s, url: node.l}]);
 }

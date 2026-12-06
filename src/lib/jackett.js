@@ -4,7 +4,7 @@ import config from './config.js';
 import cache from './cache.js';
 import {numberPad, parseWords} from './util.js';
 
-export const CATEGORY = {
+const CATEGORY = {
   MOVIE: 2000,
   SERIES: 5000
 };
@@ -90,9 +90,10 @@ async function search(indexer, key, params){
   const entry = await cache.get(cacheKey);
 
   let items;
-  if(entry && Date.now() < entry.freshUntil){
+  const validEntry = entry && Array.isArray(entry.items);
+  if(validEntry && Date.now() < entry.freshUntil){
     items = entry.items;
-  }else if(entry && entry.items.length){
+  }else if(validEntry && entry.items.length){
     // Stale: answer now, refresh in the background
     items = entry.items;
     fetchItems(indexerId, cacheKey, params).catch(err => console.log(`Background refresh failed for ${indexerId}: ${err.message || err}`));
@@ -148,19 +149,22 @@ async function jackettApi(path, query){
 
 }
 
+// XML values with attributes are parsed as {_: value, ...attributes}
+const text = (value) => `${(value && typeof value === 'object' ? value._ : value) ?? ''}`.trim();
+
 function normalizeItems(items, indexerId){
-  return forceArray(items).filter(item => item && item.title).map(item => {
+  return forceArray(items).filter(item => item && text(item.title)).map(item => {
     item = mergeDollarKeys(item);
     const attr = forceArray(item['torznab:attr'] || []).reduce((obj, item) => {
       obj[item.name] = item.value;
       return obj;
     }, {});
     return createTorrentItem({
-      name: item.title,
-      guid: item.guid || item.link || item.title,
+      name: text(item.title),
+      guid: text(item.guid) || text(item.link) || text(item.title),
       indexerId: item.jackettindexer?.id || indexerId,
-      size: item.size,
-      link: item.link || attr.magneturl || '',
+      size: text(item.size),
+      link: text(item.link) || attr.magneturl || '',
       seeders: attr.seeders,
       peers: attr.peers,
       infoHash: attr.infohash,
@@ -174,8 +178,11 @@ function normalizeItems(items, indexerId){
  * Search result in the format used by Jackettio, whatever the source (Jackett, TorBox search ...)
  */
 export function createTorrentItem({name, guid, indexerId, size, link, seeders, peers, infoHash, magnetUrl, type}){
+  name = `${name ?? ''}`;
+  guid = `${guid || name}`;
   const quality = name.match(/(2160|1080|720|480|360)p/);
-  const titleWords = ` ${parseWords(name).join(' ')} `;
+  // Accents removed so that "Português" matches "portugues"
+  const titleWords = ` ${parseWords(name.normalize('NFD').replace(/[\u0300-\u036f]/g, '')).join(' ')} `;
   const year = name.replace(quality ? quality[1] : '', '').match(/\b(19\d{2}|20\d{2})\b/);
   return {
     name,

@@ -4,7 +4,7 @@ export default {
   // https://expressjs.com/en/guide/behind-proxies.html
   trustProxy: boolOrString(process.env.TRUST_PROXY || 'loopback, linklocal, uniquelocal'),
   // Jackett instance url
-  jackettUrl: process.env.JACKETT_URL || 'http://localhost:9117',
+  jackettUrl: (process.env.JACKETT_URL || 'http://localhost:9117').replace(/\/+$/, ''),
   // Jackett API key
   jackettApiKey: process.env.JACKETT_API_KEY || '',
   //  The Movie Database Access Token. Configure to use TMDB rather than cinemeta.
@@ -40,6 +40,8 @@ export default {
   immulatableUserConfigKeys: commaListToArray(process.env.IMMULATABLE_USER_CONFIG_KEYS || ''),
   // Welcome message in /configure page. Markdown format
   welcomeMessage: process.env.WELCOME_MESSAGE || '',
+  // Status page on /status (indexers health, cache). It shows no secret, set to false to disable it
+  statusPage: (process.env.STATUS_PAGE || 'true') === 'true',
   // Trust the cf-connecting-ip header (only enable behind Cloudflare, otherwise clients can spoof their IP)
   trustCfIpHeader: (process.env.TRUST_CF_IP_HEADER || 'false') === 'true',
   // Rate limit interval in seconds to resolve stream
@@ -106,7 +108,7 @@ export default {
     {value: [['size', true]], label: 'By size'}
   ],
   languages: [
-    {value: 'multi',      emoji: '🌎', iso639: '',   pattern: 'multi'},
+    {value: 'multi',      emoji: '🌎', iso639: '',   pattern: '(multi|dual|dual audio|multi audio)'},
     {value: 'arabic',     emoji: '🇦🇪', iso639: 'ar', pattern: 'arabic'},
     {value: 'chinese',    emoji: '🇨🇳', iso639: 'zh', pattern: 'chinese'},
     {value: 'german',     emoji: '🇩🇪', iso639: 'de', pattern: 'german'},
@@ -117,7 +119,7 @@ export default {
     {value: 'italian',    emoji: '🇮🇹', iso639: 'it', pattern: 'ita(lian)?'},
     {value: 'lithuanian', emoji: '🇱🇹', iso639: 'lt', pattern: 'lithuanian'},
     {value: 'korean',     emoji: '🇰🇷', iso639: 'ko', pattern: 'korean'},
-    {value: 'portuguese', emoji: '🇵🇹', iso639: 'pt', pattern: 'portuguese'},
+    {value: 'portuguese', emoji: '🇵🇹', iso639: 'pt', pattern: '(portuguese|portugues|pt pt|ptpt|tuga)'},
     {value: 'brazilian',  emoji: '🇧🇷', iso639: 'pt-BR', pattern: '(brazilian|pt br|ptbr|dublado)'},
     {value: 'russian',    emoji: '🇷🇺', iso639: 'ru', pattern: 'rus(sian)?'},
     {value: 'swedish',    emoji: '🇸🇪', iso639: 'sv', pattern: 'swedish'},

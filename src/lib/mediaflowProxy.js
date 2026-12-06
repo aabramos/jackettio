@@ -13,7 +13,12 @@ async function getMediaflowProxyPublicIp(userConfig) {
   // If the user has already provided a public IP, use it
   if (userConfig.mediaflowPublicIp) return userConfig.mediaflowPublicIp;
 
-  const parsedUrl = new URL(userConfig.mediaflowProxyUrl);
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(userConfig.mediaflowProxyUrl);
+  } catch (err) {
+    return null;
+  }
   if (PRIVATE_CIDR.test(parsedUrl.hostname)) {
     // MediaFlow proxy URL is a private IP address
     return null;
@@ -28,6 +33,7 @@ async function getMediaflowProxyPublicIp(userConfig) {
 
     const response = await fetch(new URL(`/proxy/ip?api_password=${encodeURIComponent(userConfig.mediaflowApiPassword)}`, userConfig.mediaflowProxyUrl).toString(), {
       method: 'GET',
+      signal: AbortSignal.timeout(10e3),
       headers: {
       'Content-Type': 'application/json',
       },
@@ -44,7 +50,7 @@ async function getMediaflowProxyPublicIp(userConfig) {
       return publicIp;
     }
   } catch (error) {
-    console.error('An error occurred:', error);
+    console.error(`MediaFlow public IP: ${error.message || error}`);
   }
 
   return null;

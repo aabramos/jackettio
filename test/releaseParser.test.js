@@ -185,3 +185,28 @@ test('anime parts matched with season names (TMDB metadata)', () => {
   assert.equal(result.file.path, 'Kiko/Silver is Unbending/[Grp] Kiko - 18 [1080p].mkv');
   assert.equal(result.verified, true);
 });
+
+test('edge cases: multi-episodes, words, paths, long names', () => {
+  assert.deepEqual(parse('Show S01E01E02E03 720p'), {seasons: [1], episodes: [1, 2, 3], complete: false});
+  assert.deepEqual(parse('Show Season 2 Episode 4 1080p'), {seasons: [2], episodes: [4], complete: false});
+  assert.deepEqual(parse('Show.Temporada.3.Completa.1080p').seasons, [3]);
+  assert.deepEqual(parse('Show S03 Part 2 1080p'), {seasons: [3], episodes: [], complete: false});
+  assert.deepEqual(parse('SHOW.S01E05.MKV'), {seasons: [1], episodes: [5], complete: false});
+  assert.deepEqual(parseRelease('x'.repeat(100000) + ' S01E01').episodes, []);
+  assert.deepEqual(parse(''), {seasons: [], episodes: [], complete: false});
+  assert.deepEqual(parse(null), {seasons: [], episodes: [], complete: false});
+
+  const windowsPath = [{name: 'Episode 07.mkv', path: 'Show\\Season 3\\Episode 07.mkv', size: 1}];
+  assert.equal(findEpisodeFile(windowsPath, {season: 3, episode: 7}).name, 'Episode 07.mkv');
+  assert.equal(findEpisodeFile([{name: 'Show.S01E05.MKV', size: 1}], {season: 1, episode: 5}).name, 'Show.S01E05.MKV');
+  assert.equal(findEpisodeFile([], {season: 1, episode: 5}), false);
+  assert.equal(findEpisodeFile(undefined, {season: 1, episode: 5}), false);
+});
+
+test('edge cases: the parser is fast on hostile names', () => {
+  const start = Date.now();
+  for(const name of ['S01E' + '1-'.repeat(5000), '- '.repeat(10000) + '01', '[' + '1'.repeat(5000), 'Season '.repeat(3000)]){
+    parseRelease(name);
+  }
+  assert.ok(Date.now() - start < 1000, `${Date.now() - start}ms`);
+});

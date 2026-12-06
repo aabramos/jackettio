@@ -136,7 +136,8 @@ export default class Premiumize {
     }
 
     const url = `https://www.premiumize.me/api${path}?${queryParts.join('&')}`;
-    const res = await fetch(url, opts);
+    // A request that never answers would block the addon: 30s maximum
+    const res = await fetch(url, {...opts, signal: AbortSignal.timeout(30e3)});
     const data = await res.json();
 
     if(data.status != 'success'){
