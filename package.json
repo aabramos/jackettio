@@ -1,6 +1,6 @@
 {
   "name": "jackettio",
-  "version": "1.12.0",
+  "version": "1.12.1",
   "description": "Jackett and Debrid on Stremio",
   "main": "src/index.js",
   "type": "module",
@@ -16,6 +16,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "compression": "^1.7.4",
+    "cross-fetch-ponyfill": "file:./shims/cross-fetch-ponyfill",
     "express": "^4.18.2",
     "express-rate-limit": "^7.2.0",
     "ioredis": "^5.0.0",
@@ -26,9 +27,10 @@
     "xml2js": "^0.6.2"
   },
   "engines": {
-    "node": ">=22.13"
+    "node": ">=24.15"
   },
   "overrides": {
-    "axios": "^1.22.0"
+    "axios": "^1.22.0",
+    "cross-fetch-ponyfill": "$cross-fetch-ponyfill"
   }
 }

@@ -21,8 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Lowest supported version (package.json engines) and the one in the Docker image.
-        node: ['22.13', '24']
+        # Lowest supported version (package.json engines: node:sqlite is stable from 24.15) and the one in the Docker image.
+        node: ['24.15', '24']
 
     steps:
       - name: Checkout repository

@@ -6,6 +6,8 @@ RUN mkdir -p /home/node/app && chown -R node:node /home/node/app \
 WORKDIR /home/node/app
 
 COPY --chown=node:node package*.json ./
+# Local replacement of a dependency (see package.json overrides)
+COPY --chown=node:node shims ./shims
 
 USER node
 

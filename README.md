@@ -147,7 +147,7 @@ chmod +x ./cli.sh && ./cli.sh install
 
 ## Manual installation
 
-**You must have a Jackett instance installed for manual installation. Node.js 22.13 or newer is required (24 recommended).**
+**You must have a Jackett instance installed for manual installation. Node.js 24.15 or newer is required (the built-in SQLite module is stable from this version).**
 
 ```sh
 # Clone the repo
@@ -218,4 +218,6 @@ npm ci
 npm test
 ```
 
-GitHub Actions runs the tests (Node 22.13 and 24) and `npm audit` on each push to `master` and on pull requests. Publishing a release runs them again before the Docker image is built: no image is published when a test fails. Dependabot opens a pull request each week for dependency, GitHub Actions and Node image updates.
+`shims/cross-fetch-ponyfill` replaces a dependency of `parse-torrent` with the `fetch` built into Node.js (see `overrides` in `package.json`): it removes `node-fetch` and its deprecated dependencies.
+
+GitHub Actions runs the tests (Node 24.15 and the latest 24) and `npm audit` on each push to `master` and on pull requests. Publishing a release runs them again before the Docker image is built: no image is published when a test fails. Dependabot opens a pull request each week for dependency, GitHub Actions and Node image updates.

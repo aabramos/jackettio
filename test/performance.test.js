@@ -65,6 +65,10 @@ globalThis.fetch = async (input) => {
     }
     return xml(rss(FAST, 'fast'));
   }
+  if(url.host == 'api.real-debrid.com' && url.pathname == '/rest/1.0/torrents'){
+    // Progress of the torrents in the account: none
+    return new Response('[]', {headers: {'content-type': 'application/json'}});
+  }
   if(url.host == 'v3-cinemeta.strem.io'){
     return new Response(JSON.stringify(CINEMETA), {headers: {'content-type': 'application/json'}});
   }
@@ -75,7 +79,7 @@ const jackettio = await import('../src/lib/jackettio.js');
 const jackett = await import('../src/lib/jackett.js');
 const {default: cache} = await import('../src/lib/cache.js');
 
-// Real-Debrid: no cache check, no request made while listing streams
+// Real-Debrid: no cache check, only the progress of the account's torrents is requested
 const userConfig = {debridId: 'realdebrid', debridApiKey: 'k', qualities: [0, 720, 1080], indexers: ['all'], maxTorrents: 10, maxFileSizeGb: 20};
 const titlesOf = (streams) => streams.map(stream => stream.title.split('\n')[0]);
 

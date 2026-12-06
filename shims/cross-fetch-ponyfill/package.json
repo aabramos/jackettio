@@ -1,0 +1,9 @@
+{
+  "name": "cross-fetch-ponyfill",
+  "version": "1.0.3-native",
+  "description": "Replaces cross-fetch-ponyfill (used by parse-torrent) with the fetch built into Node.js, without node-fetch and its deprecated dependencies",
+  "type": "module",
+  "main": "index.js",
+  "exports": "./index.js",
+  "license": "MIT"
+}
