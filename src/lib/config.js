@@ -52,10 +52,17 @@ export default {
   slowIndexerWindow: parseInt(process.env.SLOW_INDEXER_WINDOW || 1800) * 1000,
   // Number of consecutive slow requests within the time window to disable the indexer
   slowIndexerRequest: parseInt(process.env.SLOW_INDEXER_REQUEST || 5),
+  // Once half of the indexers have answered, time (in seconds) given to the others before responding.
+  // Late results are cached for the next request. 0 waits for all indexers (up to the indexer timeout).
+  indexerGraceSec: parseFloat(process.env.INDEXER_GRACE_SEC || 5),
 
   defaultUserConfig: {
     qualities: commaListToArray(process.env.DEFAULT_QUALITIES || '0, 720, 1080').map(v => parseInt(v)),
     excludeKeywords: commaListToArray(process.env.DEFAULT_EXCLUDE_KEYWORDS || ''),
+    // Hide camera recordings and screeners (CAM, TS, TC, SCR ...)
+    excludeLowQuality: (process.env.DEFAULT_EXCLUDE_LOW_QUALITY || 'true') === 'true',
+    // Maximum size of the played file in GB, 0 = no limit
+    maxFileSizeGb: parseFloat(process.env.DEFAULT_MAX_FILE_SIZE_GB || 0),
     maxTorrents: parseInt(process.env.DEFAULT_MAX_TORRENTS || 8),
     priotizeLanguages: commaListToArray(process.env.DEFAULT_PRIOTIZE_LANGUAGES || ''),
     priotizePackTorrents:  parseInt(process.env.DEFAULT_PRIOTIZE_PACK_TORRENTS || 2),

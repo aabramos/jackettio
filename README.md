@@ -30,6 +30,22 @@ Anime packs are often named after a part, without season number (`Kiko's Curious
 - the number of files is compared to the number of episodes of each season: a pack with more episodes than the requested season is removed, a pack with exactly the episodes of only this season is verified;
 - otherwise the release is shown after the verified ones, with `❔ Season not verified`.
 
+## Performance
+
+- Public torrents with a magnet link are used directly, without downloading the `.torrent` file.
+- Jackettio does not wait for the slowest indexers: once half of them have answered, the others get `INDEXER_GRACE_SEC` more seconds (default 5). Late results are cached and shown on the next request. Set `INDEXER_GRACE_SEC=0` to always wait for all indexers.
+- Search results stay fresh for 36 hours. Older results are still shown immediately while they are refreshed in the background.
+
+## Filters
+
+- Camera recordings and screeners (CAM, TS, TC, SCR ...) are hidden by default (`DEFAULT_EXCLUDE_LOW_QUALITY`).
+- Maximum size of the played file, the episode inside a pack (`DEFAULT_MAX_FILE_SIZE_GB`, 0 = no limit).
+- Dolby Vision, HDR10+, HDR10, HDR and 10-bit are shown in the stream description.
+
+## Healthcheck
+
+The Docker image has a healthcheck on `/health`: `docker ps` shows the container as `healthy` or `unhealthy`.
+
 ## StremThru
 
 StremThru is **optional** and disabled by default. When enabled in the /configure page, debrid requests go through your StremThru instance. Your debrid API key is sent to this instance: run your own (https://github.com/MunifTanjim/stremthru).

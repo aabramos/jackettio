@@ -43,8 +43,24 @@ function extractMediaInfo(name){
       [/\bdd\b|\bac3\b/i, 'DD'],
       [/\bdts\b/i, 'DTS'],
       [/\baac/i, 'AAC']
-    ])
+    ]),
+    // Several values can apply (Dolby Vision with an HDR10 fallback layer, 10-bit ...)
+    videoInfo: [
+      [/\b(dv|dovi|dolby[ ._-]?vision)\b/i, 'DV'],
+      [/\bhdr10(\+|plus)/i, 'HDR10+'],
+      [/\bhdr10(?![+p])/i, 'HDR10'],
+      [/\bhdr\b(?![ ._-]?10)/i, 'HDR'],
+      [/\b10[ ._-]?bits?\b/i, '10-bit']
+    ].filter(([pattern]) => pattern.test(name)).map(([, label]) => label)
   };
+}
+
+// Camera recordings and screeners
+const LOW_QUALITY_PATTERN = /(^|[^a-z0-9])(cam|camrip|hdcam|hdts|telesync|ts|tc|hdtc|telecine|scr|screener|dvdscr|bdscr|r5)([^a-z0-9]|$)/i;
+
+export function isLowQuality(name){
+  // "TS" is also a video file extension: only check the release name without extension
+  return LOW_QUALITY_PATTERN.test(`${name || ''}`.replace(/\.(ts|m2ts)$/i, ''));
 }
 
 function parseStremioId(stremioId){
@@ -151,6 +167,40 @@ async function selectIndexers(userConfig, type, stremioId){
   throw new Error(`${stremioId} : No indexer configured in jackett`);
 }
 
+/**
+ * Waits for the indexer searches, without waiting for the slowest indexers:
+ * once half of the indexers have answered, the others get `graceMs` more.
+ * Searches still running continue in the background and fill the cache for the next request.
+ * @param {Promise<Array>[]} indexerPromises one promise per indexer (never rejects)
+ */
+function collectIndexerResults(indexerPromises, graceMs){
+  if(!indexerPromises.length)return Promise.resolve([]);
+  return new Promise(resolve => {
+    const results = [];
+    let settled = 0;
+    let timer = null;
+    let done = false;
+    const finish = () => {
+      if(done)return;
+      done = true;
+      clearTimeout(timer);
+      if(settled < indexerPromises.length){
+        console.log(`Responding without ${indexerPromises.length - settled} slow indexer(s), their results will be cached`);
+      }
+      resolve(results.flat());
+    };
+    indexerPromises.forEach(promise => promise.then(items => {
+      if(done)return;
+      results.push(items || []);
+      settled++;
+      if(settled == indexerPromises.length)return finish();
+      if(!timer && graceMs > 0 && settled >= Math.ceil(indexerPromises.length / 2)){
+        timer = setTimeout(finish, graceMs);
+      }
+    }));
+  });
+}
+
 function uniqueTorrents(torrents){
   const seen = new Set();
   return torrents.filter(torrent => {
@@ -165,13 +215,13 @@ async function searchMovie(userConfig, metaInfos, indexers){
   const {indexerTimeoutSec} = userConfig;
   if(!metaInfos.name)return [];
 
-  const results = await Promise.all(indexers.map(indexer =>
+  const results = await collectIndexerResults(indexers.map(indexer =>
     timeoutIndexerSearch(indexer.id, jackett.searchMovieTorrents({indexer, name: metaInfos.name}), indexerTimeoutSec*1000)
-  ));
+  ), config.indexerGraceSec * 1000);
 
   // Allow if the detected year is within the range [requested year - 1, requested year + 1]
   const filterYear = (torrent) => !torrent.year || !metaInfos.year || Math.abs(torrent.year - metaInfos.year) <= 1;
-  return uniqueTorrents(results.flat()).filter(filterYear);
+  return uniqueTorrents(results).filter(filterYear);
 }
 
 async function searchSeries(userConfig, metaInfos, indexers){
@@ -180,13 +230,15 @@ async function searchSeries(userConfig, metaInfos, indexers){
   const target = episodeTarget(metaInfos);
   const timeout = indexerTimeoutSec*1000;
 
-  const searches = indexers.flatMap(indexer => [
+  // Season and series searches are shared by all the episodes of a season/series (cached),
+  // so most of the time only the episode search reaches the indexer.
+  const searches = indexers.map(indexer => Promise.all([
     timeoutIndexerSearch(indexer.id, jackett.searchEpisodeTorrents({indexer, name, imdbId, season, episode}), timeout),
     timeoutIndexerSearch(indexer.id, jackett.searchSeasonTorrents({indexer, name, imdbId, season}), timeout),
     timeoutIndexerSearch(indexer.id, jackett.searchSerieTorrents({indexer, name}), timeout)
-  ]);
+  ]).then(results => results.flat()));
 
-  const torrents = uniqueTorrents((await Promise.all(searches)).flat());
+  const torrents = uniqueTorrents(await collectIndexerResults(searches, config.indexerGraceSec * 1000));
 
   return torrents.filter(torrent => {
     torrent.parsed = parseRelease(torrent.name);
@@ -214,8 +266,14 @@ async function getTorrents(userConfig, metaInfos, debridInstance){
     const {type, stremioId} = metaInfos;
     const target = type == 'series' ? episodeTarget(metaInfos) : null;
 
+    const maxBytes = (parseFloat(userConfig.maxFileSizeGb) || 0) * 1024 ** 3;
+    // Size of the video that would be played, when it is known
+    const playedSize = (torrent) => torrent.file?.size || ((type == 'movie' || torrent.match == 'episode') ? torrent.size : 0);
+    const filterSize = (torrent) => !maxBytes || !(playedSize(torrent) > maxBytes);
+
     const filterSearch = (torrent) => {
       if(!qualities.includes(torrent.quality))return false;
+      if(userConfig.excludeLowQuality && isLowQuality(torrent.name))return false;
       const normalize = (str) => `${str}`.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
       const torrentWords = ` ${normalize(torrent.name)} `;
       return !excludeKeywords.map(normalize).filter(Boolean).find(word => torrentWords.includes(` ${word} `));
@@ -232,7 +290,7 @@ async function getTorrents(userConfig, metaInfos, debridInstance){
       ? await searchMovie(userConfig, metaInfos, indexers)
       : await searchSeries(userConfig, metaInfos, indexers);
 
-    torrents = torrents.filter(filterSearch).sort(sortBy('seeders', true));
+    torrents = torrents.filter(filterSearch).filter(filterSize).sort(sortBy('seeders', true));
 
     if(type == 'series'){
       // Releases without season information (anime parts ...) are kept in addition to the verified ones
@@ -299,7 +357,8 @@ async function getTorrents(userConfig, metaInfos, debridInstance){
 
     }
 
-    torrents = torrents.filter(torrent => !torrent.invalid);
+    // The episode file size is now known for more torrents
+    torrents = torrents.filter(torrent => !torrent.invalid).filter(filterSize);
 
     if(debridInstance){
 
@@ -323,7 +382,8 @@ async function getTorrents(userConfig, metaInfos, debridInstance){
         verifiedFirst(priotizeItems(uncached.sort(sortBy(...sortUncached)), filterLanguage))
       );
 
-      try {
+      // Progress is only shown for uncached torrents
+      if(torrents.some(torrent => !torrent.isCached)) try {
         const progress = await debridInstance.getProgressTorrents(torrents);
         torrents.forEach(torrent => torrent.progress = progress[torrent.infos.infoHash] || null);
       }catch(err){
@@ -442,8 +502,9 @@ function streamTitle(torrent, file, type){
     ...(torrent.languages || []).map(lang => lang.emoji)
   ].join(' '));
 
-  const {codecInfo, sourceInfo, audioInfo} = extractMediaInfo(torrent.name);
+  const {codecInfo, sourceInfo, audioInfo, videoInfo} = extractMediaInfo(torrent.name);
   const mediaInfo = [];
+  if(videoInfo.length)mediaInfo.push(`✨ ${videoInfo.join(' ')}`);
   if(codecInfo)mediaInfo.push(`🎬 ${codecInfo}`);
   if(sourceInfo)mediaInfo.push(`📀 ${sourceInfo}`);
   if(audioInfo)mediaInfo.push(`🔊 ${audioInfo}`);

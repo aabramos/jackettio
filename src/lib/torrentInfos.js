@@ -36,8 +36,13 @@ export async function get({link, id, magnetUrl, infoHash, name, size, type}){
   let torrentLocation = '';
   link = link || magnetUrl || '';
 
-  // The .torrent file is preferred: it lists the files, used to check series episodes
-  if(link.startsWith('http')){
+  // Public torrents with a magnet: no download needed (faster). The files are then known
+  // from the debrid cache check, or when the torrent is played.
+  // Private and semi-private torrents need the .torrent file (passkey in the announce URL).
+  const useMagnet = (!type || type == 'public') && `${magnetUrl || ''}`.startsWith('magnet');
+
+  // Otherwise the .torrent file is downloaded: it also lists the files, used to check series episodes
+  if(!useMagnet && link.startsWith('http')){
 
     try {
 
@@ -64,12 +69,13 @@ export async function get({link, id, magnetUrl, infoHash, name, size, type}){
 
   if(!parseInfos){
 
-    const magnet = link.startsWith('magnet') ? link : magnetUrl;
+    const magnet = useMagnet ? magnetUrl : (link.startsWith('magnet') ? link : magnetUrl);
     if(magnet && magnet.startsWith('magnet')){
       parseInfos = await parseTorrent(magnet);
-      parseInfos.name = parseInfos.name || name;
+      // The indexer title is more reliable than the magnet "dn", which can be missing or truncated
+      parseInfos.name = name || parseInfos.name;
       parseInfos.length = parseInfos.length || size;
-      parseInfos.private = parseInfos.private || type == 'private';
+      parseInfos.private = parseInfos.private || (!!type && type != 'public');
       magnetUrl = magnet;
     }
 

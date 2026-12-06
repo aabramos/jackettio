@@ -63,6 +63,20 @@
             <input type="text" v-model="form.excludeKeywords" placeholder="keyword1,keyword2" class="form-control">
             <small class="text-muted">Example: cam,xvid</small>
           </div>
+          <div class="mb-3 d-flex flex-row" v-if="!immulatableUserConfigKeys.includes('excludeLowQuality')">
+            <div class="form-check form-switch">
+              <input class="form-check-input me-1" type="checkbox" v-model="form.excludeLowQuality" id="excludeLowQuality">
+              <label for="excludeLowQuality" class="d-flex flex-column">
+                <span>Hide camera recordings and screeners</span>
+                <small class="text-muted">CAM, TS, TC, SCR ...</small>
+              </label>
+            </div>
+          </div>
+          <div class="mb-3" v-if="!immulatableUserConfigKeys.includes('maxFileSizeGb')">
+            <label>Max file size (GB)</label>
+            <input type="number" v-model="form.maxFileSizeGb" min="0" step="0.5" class="form-control">
+            <small class="text-muted">Size of the played file (the episode inside a pack). 0 = no limit.</small>
+          </div>
           <div class="mb-3 d-flex flex-row" v-if="!immulatableUserConfigKeys.includes('hideUncached')">
             <div class="form-check form-switch">
               <input class="form-check-input me-1" type="checkbox" v-model="form.hideUncached" id="hideUncached">
@@ -260,6 +274,8 @@
             maxTorrents: defaultUserConfig.maxTorrents,
             priotizePackTorrents: defaultUserConfig.priotizePackTorrents,
             excludeKeywords: defaultUserConfig.excludeKeywords.join(','),
+            excludeLowQuality: defaultUserConfig.excludeLowQuality,
+            maxFileSizeGb: defaultUserConfig.maxFileSizeGb,
             debridId: defaultUserConfig.debridId || '',
             hideUncached: defaultUserConfig.hideUncached,
             sortCached: defaultUserConfig.sortCached,
@@ -286,6 +302,7 @@
               userConfig.qualities = qualities.filter(quality => quality.checked).map(quality => quality.value);
               userConfig.indexers = indexers.filter(indexer => indexer.checked).map(indexer => indexer.value);
               userConfig.excludeKeywords = form.value.excludeKeywords.split(',').filter(Boolean);
+              userConfig.maxFileSizeGb = Math.max(0, parseFloat(userConfig.maxFileSizeGb) || 0);
               debrid.value.configFields.forEach(field => {
                 if(field.required && !field.value)throw new Error(`${field.label} is required`);
                 userConfig[field.name] = field.value

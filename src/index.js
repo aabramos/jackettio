@@ -82,6 +82,16 @@ app.get('/icon', async (req, res) => {
   return res.sendFile(filePath);
 });
 
+// Docker healthcheck (not logged)
+app.get('/health', async (req, res) => {
+  try {
+    await cache.get('health');
+    res.json({status: 'ok', version: addon.version});
+  }catch(err){
+    res.status(503).json({status: 'error', error: err.message});
+  }
+});
+
 app.use((req, res, next) => {
   console.log(`${req.method} ${req.path.replace(/\/eyJ[\w=+\-]+/g, '/*******************')}`);
   next();

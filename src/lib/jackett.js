@@ -11,10 +11,15 @@ export const CATEGORY = {
 
 const INDEXERS_CACHE_MS = 5 * 60e3;
 const REQUEST_TIMEOUT_MS = 120e3;
-const CACHE_TTL_FOUND = 3600 * 36;
-const CACHE_TTL_EMPTY = 60;
+// Results are fresh for 36h. After that they are still served (stale) for up to 7 days
+// while a refresh runs in the background. Empty results are retried after 1 minute.
+const FRESH_MS_FOUND = 36 * 3600e3;
+const FRESH_MS_EMPTY = 60e3;
+const CACHE_TTL_STALE = 7 * 86400;
 
 let indexersCache = {date: 0, value: null};
+// Searches running now, by cache key: identical concurrent searches share one request
+const inflight = new Map();
 
 export async function searchMovieTorrents({indexer, name}){
   // The year parameter is buggy with some indexers, results are filtered by year afterwards
@@ -81,17 +86,35 @@ function tvSearchParams(indexer, name, imdbId, extra){
 async function search(indexer, key, params){
 
   const indexerId = indexer?.id || indexer || 'all';
-  const cacheKey = `jackettItems:3:${indexerId}:${key}`;
-  let items = await cache.get(cacheKey);
+  const cacheKey = `jackettItems:4:${indexerId}:${key}`;
+  const entry = await cache.get(cacheKey);
 
-  if(!items){
-    const res = await jackettApi(`/api/v2.0/indexers/${indexerId}/results/torznab/api`, params);
-    items = forceArray(res?.rss?.channel?.item || []);
-    await cache.set(cacheKey, items, {ttl: items.length > 0 ? CACHE_TTL_FOUND : CACHE_TTL_EMPTY});
+  let items;
+  if(entry && Date.now() < entry.freshUntil){
+    items = entry.items;
+  }else if(entry && entry.items.length){
+    // Stale: answer now, refresh in the background
+    items = entry.items;
+    fetchItems(indexerId, cacheKey, params).catch(err => console.log(`Background refresh failed for ${indexerId}: ${err.message || err}`));
+  }else{
+    items = await fetchItems(indexerId, cacheKey, params);
   }
 
   return normalizeItems(items, indexerId);
 
+}
+
+function fetchItems(indexerId, cacheKey, params){
+  if(inflight.has(cacheKey))return inflight.get(cacheKey);
+  const promise = (async () => {
+    const res = await jackettApi(`/api/v2.0/indexers/${indexerId}/results/torznab/api`, params);
+    const items = forceArray(res?.rss?.channel?.item || []).filter(Boolean);
+    const freshUntil = Date.now() + (items.length ? FRESH_MS_FOUND : FRESH_MS_EMPTY);
+    await cache.set(cacheKey, {items, freshUntil}, {ttl: items.length ? CACHE_TTL_STALE : FRESH_MS_EMPTY / 1000});
+    return items;
+  })().finally(() => inflight.delete(cacheKey));
+  inflight.set(cacheKey, promise);
+  return promise;
 }
 
 async function jackettApi(path, query){
