@@ -46,12 +46,13 @@ export default {
   rateLimitWindow: parseInt(process.env.RATE_LIMIT_WINDOW || 60 * 60),
   // Rate limit the number of requests to resolve stream
   rateLimitRequest: parseInt(process.env.RATE_LIMIT_REQUEST || 150),
-  // Time (in seconds) needed to identify an indexer as slow
+  // Time (in seconds) after which an indexer answer counts as slow
   slowIndexerDuration: parseInt(process.env.SLOW_INDEXER_DURATION || 20) * 1000,
-  // Time window (in seconds) to monitor and count slow indexer requests (only requests within this period are considered)
-  slowIndexerWindow: parseInt(process.env.SLOW_INDEXER_WINDOW || 1800) * 1000,
-  // Number of consecutive slow requests within the time window to disable the indexer
-  slowIndexerRequest: parseInt(process.env.SLOW_INDEXER_REQUEST || 5),
+  // Failed or slow searches in a row before an indexer is skipped (0 = never skip).
+  // SLOW_INDEXER_REQUEST is the former name of this setting.
+  indexerFailureLimit: parseInt(process.env.INDEXER_FAILURE_LIMIT || process.env.SLOW_INDEXER_REQUEST || 3),
+  // How long (in seconds) a failing indexer is skipped before being tried again
+  indexerCooldownSec: parseInt(process.env.INDEXER_COOLDOWN_SEC || 900),
   // Once half of the indexers have answered, time (in seconds) given to the others before responding.
   // Late results are cached for the next request. 0 waits for all indexers (up to the indexer timeout).
   indexerGraceSec: parseFloat(process.env.INDEXER_GRACE_SEC || 5),
@@ -61,6 +62,8 @@ export default {
     excludeKeywords: commaListToArray(process.env.DEFAULT_EXCLUDE_KEYWORDS || ''),
     // Hide camera recordings and screeners (CAM, TS, TC, SCR ...)
     excludeLowQuality: (process.env.DEFAULT_EXCLUDE_LOW_QUALITY || 'true') === 'true',
+    // TorBox only: also search TorBox's own torrent index (paid plans)
+    torboxSearch: (process.env.DEFAULT_TORBOX_SEARCH || 'true') === 'true',
     // Maximum size of the played file in GB, 0 = no limit
     maxFileSizeGb: parseFloat(process.env.DEFAULT_MAX_FILE_SIZE_GB || 0),
     maxTorrents: parseInt(process.env.DEFAULT_MAX_TORRENTS || 8),

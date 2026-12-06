@@ -35,6 +35,9 @@ const KIKO_RELEASES = [
 ];
 const partFiles = (count) => Array.from({length: count}, (_, i) => ({name: `[Grp] Kiko - ${String(i + 1).padStart(2, '0')} [1080p].mkv`, size: 1e9 + i}));
 
+// Only found by the TorBox search
+const TORBOX_ONLY = 'The Keeper of the Crowns The Crowns of Dawn S02E02 2160p WEB-DL DV HDR10 H265-TBONLY';
+
 const files = (season, episodes) => episodes.map(e => ({
   name: `Crowns.of.Dawn/The.Crowns.of.Dawn.S0${season}E0${e}.1080p.mkv`,
   size: 2e9 + e
@@ -107,6 +110,18 @@ globalThis.fetch = async (input, init = {}) => {
     return json(url.pathname.includes('tt99999903') ? KIKO_CINEMETA : CINEMETA);
   }
 
+  if(url.host == 'search-api.torbox.app'){
+    assert.match(url.pathname, /^\/torrents\/imdb:tt\d+$/);
+    assert.equal(url.searchParams.get('check_owned'), 'true');
+    const releases = url.pathname.includes('tt99999902') && url.searchParams.get('season') == '2' && url.searchParams.get('episode') == '2'
+      ? [TORBOX_ONLY, RELEASES[0]]
+      : [];
+    return json({success: true, data: {torrents: releases.map(title => ({
+      hash: hash(title), raw_title: title, title, magnet: `magnet:?xt=urn:btih:${hash(title)}`,
+      size: 3e9, last_known_seeders: 12, cached: false, owned: false
+    }))}});
+  }
+
   if(url.host == 'api.torbox.app'){
     const route = url.pathname.replace('/v1/api', '');
     if(route == '/torrents/checkcached'){
@@ -115,7 +130,8 @@ globalThis.fetch = async (input, init = {}) => {
       return json({success: true, data});
     }
     if(route == '/torrents/mylist' && !url.searchParams.get('id')){
-      return json({success: true, data: []});
+      // The single S02E02 release is already in the account
+      return json({success: true, data: [{id: 7, hash: hash(RELEASES[4]), download_finished: true, download_present: true}]});
     }
     if(route == '/torrents/createtorrent'){
       return json({success: true, data: {torrent_id: 42, hash: hash(RELEASES[5])}});
@@ -139,7 +155,7 @@ const jackettio = await import('../src/lib/jackettio.js');
 const userConfig = {
   debridId: 'torbox',
   debridApiKey: 'torbox-key',
-  qualities: [0, 720, 1080],
+  qualities: [0, 720, 1080, 2160],
   indexers: ['all'],
   maxTorrents: 10
 };
@@ -195,4 +211,27 @@ test('anime: part-named packs are shown as unverified after verified releases', 
   const diamond = streams.find(stream => stream.title.startsWith(KIKO_RELEASES[1]));
   assert.match(diamond.title, /❔ Season not verified/);
   assert.doesNotMatch(streams[0].title, /❔/);
+});
+
+test('TorBox search results are merged and validated like Jackett results', async () => {
+  const streams = await jackettio.getStreams({...userConfig}, 'series', 'tt99999902:2:2', 'http://addon.test');
+  const titles = streams.map(stream => stream.title.split('\n')[0]);
+
+  const torboxOnly = streams.find(stream => stream.title.startsWith(TORBOX_ONLY));
+  assert.ok(torboxOnly, 'TorBox search result missing');
+  assert.match(torboxOnly.title, /⚙️ torbox/);
+  // The season 3 release also returned by TorBox is still rejected
+  assert.ok(!titles.includes(RELEASES[0]));
+
+  // Can be disabled
+  const withoutSearch = await jackettio.getStreams({...userConfig, torboxSearch: false}, 'series', 'tt99999902:2:2', 'http://addon.test');
+  assert.ok(!withoutSearch.some(stream => stream.title.startsWith(TORBOX_ONLY)));
+});
+
+test('torrents already in the TorBox account come first among uncached torrents', async () => {
+  const streams = await jackettio.getStreams({...userConfig}, 'series', 'tt99999902:2:2', 'http://addon.test');
+  const owned = streams.find(stream => stream.title.startsWith(RELEASES[4]));
+  assert.match(owned.title, /📥 Already in your debrid account/);
+  const firstUncached = streams.find(stream => stream.name.includes('⬇️'));
+  assert.equal(firstUncached, owned);
 });

@@ -9,7 +9,8 @@ import * as debrid from './debrid.js';
 import * as torrentInfos from './torrentInfos.js';
 import {parseRelease, titleMatches, matchEpisode, locateEpisodeFile, applySeasonInference, absoluteEpisodeNumber, isVideoFile} from './releaseParser.js';
 
-const slowIndexers = {};
+// Indexer health: after several failed or slow searches in a row, an indexer is skipped for a while
+const indexerHealth = {};
 
 const actionInProgress = {
   getTorrents: {},
@@ -97,6 +98,38 @@ function episodeTarget(metaInfos){
 // Releases without season information are shown after the verified ones, with a warning
 const VERIFIED_MATCHES = ['episode', 'pack'];
 
+function ownedFirst(torrents){
+  return torrents.filter(t => t.owned).concat(torrents.filter(t => !t.owned));
+}
+
+/**
+ * Extra sources searched together with the Jackett indexers (TorBox search ...).
+ * Each source has an id (used for its health, like an indexer) and a search function returning torrent items.
+ */
+function debridSearchSources(userConfig, metaInfos, debridInstance){
+  if(!debridInstance?.searchTorrents || userConfig.torboxSearch === false || !metaInfos.imdb_id)return [];
+  const id = debridInstance.constructor.id;
+  return [{
+    id,
+    search: async () => (await debridInstance.searchTorrents({
+      imdbId: metaInfos.imdb_id,
+      season: metaInfos.type == 'series' ? metaInfos.season : 0,
+      episode: metaInfos.type == 'series' ? metaInfos.episode : 0
+    })).map(torrent => Object.assign(jackett.createTorrentItem({
+      name: torrent.name,
+      guid: `${id}:${torrent.hash}`,
+      indexerId: id,
+      size: torrent.size,
+      link: torrent.magnet,
+      seeders: torrent.seeders,
+      peers: torrent.peers,
+      infoHash: torrent.hash,
+      magnetUrl: torrent.magnet,
+      type: 'public'
+    }), {owned: torrent.owned}))
+  }];
+}
+
 function verifiedFirst(torrents){
   return torrents.filter(t => !t.unverified).concat(torrents.filter(t => t.unverified));
 }
@@ -126,36 +159,62 @@ function priotizeItems(allItems, filter, max){
   return items.concat(allItems.filter(item => !items.includes(item)));
 }
 
-function getSlowIndexerStats(indexerId){
-  slowIndexers[indexerId] = (slowIndexers[indexerId] || []).filter(item => new Date() - item.date < config.slowIndexerWindow);
-  return {count: slowIndexers[indexerId].length};
+function isIndexerDisabled(indexerId){
+  const health = indexerHealth[indexerId];
+  if(!health?.disabledUntil)return false;
+  if(Date.now() < health.disabledUntil)return true;
+  // Cooldown over: try again, one more failure disables it again
+  health.disabledUntil = 0;
+  health.failures = Math.max(0, config.indexerFailureLimit - 1);
+  return false;
 }
 
-async function timeoutIndexerSearch(indexerId, promise, timeout){
-  const start = new Date();
-  const res = await promiseTimeout(promise, timeout).catch(err => {
-    console.log(`Indexer ${indexerId} search failed: ${err.message || err}`);
-    return [];
-  });
-  const duration = new Date() - start;
-  if(timeout > config.slowIndexerDuration){
-    if(duration > config.slowIndexerDuration){
-      console.log(`Slow indexer detected : ${indexerId} : ${duration}ms`);
-      (slowIndexers[indexerId] = slowIndexers[indexerId] || []).push({duration, date: new Date()});
-    }else{
-      slowIndexers[indexerId] = [];
-    }
+function recordIndexerResult(indexerId, {failed, error, duration}){
+  const health = indexerHealth[indexerId] = indexerHealth[indexerId] || {failures: 0, disabledUntil: 0};
+  const slow = duration > config.slowIndexerDuration;
+  if(!failed && !slow){
+    health.failures = 0;
+    return;
   }
-  return res;
+  health.failures++;
+  console.log(`Indexer ${indexerId} ${failed ? `failed: ${error}` : `is slow: ${duration}ms`} (${health.failures}/${config.indexerFailureLimit})`);
+  if(config.indexerFailureLimit > 0 && health.failures >= config.indexerFailureLimit && !health.disabledUntil){
+    health.disabledUntil = Date.now() + config.indexerCooldownSec * 1000;
+    console.log(`Indexer ${indexerId} skipped for ${Math.round(config.indexerCooldownSec / 60)} min`);
+  }
+}
+
+// First line of an error, without the Jackett stack trace
+function shortError(err){
+  const message = `${err?.message || err}`;
+  const jackettMessage = message.match(/Exception \([^)]*\): ([^\n]*)/);
+  return (jackettMessage ? jackettMessage[1] : message.split('\n')[0]).slice(0, 200);
+}
+
+/**
+ * Runs the searches of one indexer (with timeout) and records one result for the indexer health.
+ * Never rejects: a failed search gives no results.
+ */
+async function searchIndexer(indexerId, searchFns, timeout){
+  const start = Date.now();
+  const errors = [];
+  const results = await Promise.all(searchFns.map(fn =>
+    promiseTimeout(fn(), timeout).catch(err => {
+      errors.push(shortError(err));
+      return null;
+    })
+  ));
+  // Cached searches succeed even when the indexer is down: any failed search counts
+  const failed = errors.length > 0;
+  recordIndexerResult(indexerId, {failed, error: errors[0], duration: Date.now() - start});
+  return results.filter(Boolean).flat();
 }
 
 async function selectIndexers(userConfig, type, stremioId){
-  const filterSlowIndexer = (indexer) => config.slowIndexerRequest <= 0 || getSlowIndexerStats(indexer.id).count < config.slowIndexerRequest;
-
   const indexers = await jackett.getIndexers();
   let availableIndexers = indexers.filter(indexer => indexer.searching[type].available);
-  const availableFastIndexers = availableIndexers.filter(filterSlowIndexer);
-  if(availableFastIndexers.length)availableIndexers = availableFastIndexers;
+  const healthyIndexers = availableIndexers.filter(indexer => !isIndexerDisabled(indexer.id));
+  if(healthyIndexers.length)availableIndexers = healthyIndexers;
   const userIndexers = availableIndexers.filter(indexer => (userConfig.indexers.includes(indexer.id) || userConfig.indexers.includes('all')));
 
   if(userIndexers.length)return userIndexers;
@@ -211,20 +270,23 @@ function uniqueTorrents(torrents){
   });
 }
 
-async function searchMovie(userConfig, metaInfos, indexers){
+async function searchMovie(userConfig, metaInfos, indexers, sources){
   const {indexerTimeoutSec} = userConfig;
   if(!metaInfos.name)return [];
 
-  const results = await collectIndexerResults(indexers.map(indexer =>
-    timeoutIndexerSearch(indexer.id, jackett.searchMovieTorrents({indexer, name: metaInfos.name}), indexerTimeoutSec*1000)
-  ), config.indexerGraceSec * 1000);
+  const results = await collectIndexerResults([
+    ...indexers.map(indexer =>
+      searchIndexer(indexer.id, [() => jackett.searchMovieTorrents({indexer, name: metaInfos.name})], indexerTimeoutSec*1000)
+    ),
+    ...sources.map(source => searchIndexer(source.id, [source.search], indexerTimeoutSec*1000))
+  ], config.indexerGraceSec * 1000);
 
   // Allow if the detected year is within the range [requested year - 1, requested year + 1]
   const filterYear = (torrent) => !torrent.year || !metaInfos.year || Math.abs(torrent.year - metaInfos.year) <= 1;
   return uniqueTorrents(results).filter(filterYear);
 }
 
-async function searchSeries(userConfig, metaInfos, indexers){
+async function searchSeries(userConfig, metaInfos, indexers, sources){
   const {indexerTimeoutSec} = userConfig;
   const {name, imdb_id: imdbId, season, episode} = metaInfos;
   const target = episodeTarget(metaInfos);
@@ -232,11 +294,11 @@ async function searchSeries(userConfig, metaInfos, indexers){
 
   // Season and series searches are shared by all the episodes of a season/series (cached),
   // so most of the time only the episode search reaches the indexer.
-  const searches = indexers.map(indexer => Promise.all([
-    timeoutIndexerSearch(indexer.id, jackett.searchEpisodeTorrents({indexer, name, imdbId, season, episode}), timeout),
-    timeoutIndexerSearch(indexer.id, jackett.searchSeasonTorrents({indexer, name, imdbId, season}), timeout),
-    timeoutIndexerSearch(indexer.id, jackett.searchSerieTorrents({indexer, name}), timeout)
-  ]).then(results => results.flat()));
+  const searches = indexers.map(indexer => searchIndexer(indexer.id, [
+    () => jackett.searchEpisodeTorrents({indexer, name, imdbId, season, episode}),
+    () => jackett.searchSeasonTorrents({indexer, name, imdbId, season}),
+    () => jackett.searchSerieTorrents({indexer, name})
+  ], timeout)).concat(sources.map(source => searchIndexer(source.id, [source.search], timeout)));
 
   const torrents = uniqueTorrents(await collectIndexerResults(searches, config.indexerGraceSec * 1000));
 
@@ -284,11 +346,12 @@ async function getTorrents(userConfig, metaInfos, debridInstance){
     };
 
     const indexers = await selectIndexers(userConfig, type, stremioId);
+    const sources = debridSearchSources(userConfig, metaInfos, debridInstance).filter(source => !isIndexerDisabled(source.id));
     console.log(`${stremioId} : ${indexers.length} indexers selected : ${indexers.map(indexer => indexer.title).join(', ')}`);
 
     let torrents = type == 'movie'
-      ? await searchMovie(userConfig, metaInfos, indexers)
-      : await searchSeries(userConfig, metaInfos, indexers);
+      ? await searchMovie(userConfig, metaInfos, indexers, sources)
+      : await searchSeries(userConfig, metaInfos, indexers, sources);
 
     torrents = torrents.filter(filterSearch).filter(filterSize).sort(sortBy('seeders', true));
 
@@ -344,7 +407,7 @@ async function getTorrents(userConfig, metaInfos, debridInstance){
 
       }catch(err){
 
-        console.log(`${stremioId} : ${debridInstance.shortName} : ${err.message || err}`);
+        console.log(`${stremioId} : ${debridInstance.shortName} : ${shortError(err)}`);
 
         if(err.message == debrid.ERROR.EXPIRED_API_KEY){
           torrents.forEach(torrent => {
@@ -377,9 +440,20 @@ async function getTorrents(userConfig, metaInfos, debridInstance){
         uncached = [];
       }
 
+      // Torrents already in the debrid account start instantly
+      if(debridInstance.getOwnedHashes){
+        try {
+          const owned = await debridInstance.getOwnedHashes();
+          torrents.forEach(torrent => torrent.owned = torrent.owned || owned.has(torrent.infos.infoHash));
+        }catch(err){
+          console.log(`${stremioId} : ${debridInstance.shortName} : owned torrents : ${shortError(err)}`);
+        }
+      }
+
+      // Order: cached, then verified episode, then already in the account
       torrents = [].concat(
-        verifiedFirst(priotizeItems(cached.sort(sortBy(...sortCached)), filterLanguage)),
-        verifiedFirst(priotizeItems(uncached.sort(sortBy(...sortUncached)), filterLanguage))
+        verifiedFirst(ownedFirst(priotizeItems(cached.sort(sortBy(...sortCached)), filterLanguage))),
+        verifiedFirst(ownedFirst(priotizeItems(uncached.sort(sortBy(...sortUncached)), filterLanguage)))
       );
 
       // Progress is only shown for uncached torrents
@@ -387,7 +461,7 @@ async function getTorrents(userConfig, metaInfos, debridInstance){
         const progress = await debridInstance.getProgressTorrents(torrents);
         torrents.forEach(torrent => torrent.progress = progress[torrent.infos.infoHash] || null);
       }catch(err){
-        console.log(`${stremioId} : ${debridInstance.shortName} : progress : ${err.message || err}`);
+        console.log(`${stremioId} : ${debridInstance.shortName} : progress : ${shortError(err)}`);
       }
 
     }
@@ -493,6 +567,7 @@ function streamTitle(torrent, file, type){
     }
   }
 
+  if(torrent.owned)rows.push('📥 Already in your debrid account');
   if(torrent.infoText)rows.push(`ℹ️ ${torrent.infoText}`);
 
   rows.push([

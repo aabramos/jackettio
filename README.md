@@ -35,6 +35,13 @@ Anime packs are often named after a part, without season number (`Kiko's Curious
 - Public torrents with a magnet link are used directly, without downloading the `.torrent` file.
 - Jackettio does not wait for the slowest indexers: once half of them have answered, the others get `INDEXER_GRACE_SEC` more seconds (default 5). Late results are cached and shown on the next request. Set `INDEXER_GRACE_SEC=0` to always wait for all indexers.
 - Search results stay fresh for 36 hours. Older results are still shown immediately while they are refreshed in the background.
+- An indexer that fails or is slow several times in a row (`INDEXER_FAILURE_LIMIT`, default 3) is skipped for `INDEXER_COOLDOWN_SEC` (default 900 seconds), then tried again. A search slower than `SLOW_INDEXER_DURATION` (default 20 seconds) counts as slow.
+
+## TorBox
+
+- Cache check with the list of files, so the episode file is verified inside cached packs.
+- TorBox's own torrent index is searched together with Jackett (option in /configure, paid TorBox plans, `DEFAULT_TORBOX_SEARCH`). Its results are validated like the Jackett results.
+- Torrents already in your TorBox account are shown first among the other torrents of the same group, with `📥 Already in your debrid account`.
 
 ## Filters
 

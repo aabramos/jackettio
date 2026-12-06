@@ -155,27 +155,44 @@ function normalizeItems(items, indexerId){
       obj[item.name] = item.value;
       return obj;
     }, {});
-    const quality = item.title.match(/(2160|1080|720|480|360)p/);
-    const titleWords = ` ${parseWords(item.title).join(' ')} `;
-    const year = item.title.replace(quality ? quality[1] : '', '').match(/\b(19\d{2}|20\d{2})\b/);
-    const guid = item.guid || item.link || item.title;
-    return {
+    return createTorrentItem({
       name: item.title,
-      guid,
+      guid: item.guid || item.link || item.title,
       indexerId: item.jackettindexer?.id || indexerId,
-      id: crypto.createHash('sha1').update(guid).digest('hex'),
-      size: parseInt(item.size) || 0,
+      size: item.size,
       link: item.link || attr.magneturl || '',
-      seeders: parseInt(attr.seeders || 0),
-      peers: parseInt(attr.peers || 0),
-      infoHash: (attr.infohash || '').toLowerCase(),
-      magnetUrl: attr.magneturl || '',
-      type: item.type,
-      quality: quality ? parseInt(quality[1]) : 0,
-      year: year ? parseInt(year[0]) : 0,
-      languages: config.languages.filter(lang => titleWords.match(lang.pattern))
-    };
+      seeders: attr.seeders,
+      peers: attr.peers,
+      infoHash: attr.infohash,
+      magnetUrl: attr.magneturl,
+      type: item.type
+    });
   });
+}
+
+/**
+ * Search result in the format used by Jackettio, whatever the source (Jackett, TorBox search ...)
+ */
+export function createTorrentItem({name, guid, indexerId, size, link, seeders, peers, infoHash, magnetUrl, type}){
+  const quality = name.match(/(2160|1080|720|480|360)p/);
+  const titleWords = ` ${parseWords(name).join(' ')} `;
+  const year = name.replace(quality ? quality[1] : '', '').match(/\b(19\d{2}|20\d{2})\b/);
+  return {
+    name,
+    guid,
+    indexerId,
+    id: crypto.createHash('sha1').update(guid).digest('hex'),
+    size: parseInt(size) || 0,
+    link: link || magnetUrl || '',
+    seeders: parseInt(seeders || 0) || 0,
+    peers: parseInt(peers || 0) || 0,
+    infoHash: `${infoHash || ''}`.toLowerCase(),
+    magnetUrl: magnetUrl || '',
+    type,
+    quality: quality ? parseInt(quality[1]) : 0,
+    year: year ? parseInt(year[0]) : 0,
+    languages: config.languages.filter(lang => titleWords.match(lang.pattern))
+  };
 }
 
 function normalizeIndexers(items){
