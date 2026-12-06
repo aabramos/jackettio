@@ -1,7 +1,6 @@
-import showdown from 'showdown';
+import {marked} from 'marked';
 import compression from 'compression';
 import express from 'express';
-import localtunnel from 'localtunnel';
 import { rateLimit } from 'express-rate-limit';
 import {readFileSync} from "fs";
 import config from './lib/config.js';
@@ -15,8 +14,7 @@ import * as jackettio from "./lib/jackettio.js";
 import {cleanTorrentFolder, createTorrentFolder} from './lib/torrentInfos.js';
 import {decodeUserConfig} from './lib/util.js';
 
-const converter = new showdown.Converter();
-const welcomeMessageHtml = config.welcomeMessage ? `${converter.makeHtml(config.welcomeMessage)}<div class="my-4 border-top border-secondary-subtle"></div>` : '';
+const welcomeMessageHtml = config.welcomeMessage ? `${marked.parse(config.welcomeMessage)}<div class="my-4 border-top border-secondary-subtle"></div>` : '';
 const addon = JSON.parse(readFileSync(path.join(import.meta.dirname, '../package.json')));
 const configureTemplate = readFileSync(path.join(import.meta.dirname, 'template/configure.html')).toString();
 
@@ -238,6 +236,8 @@ const server = app.listen(config.port, async () => {
 
   let tunnel;
   if(config.localtunnel){
+    // Loaded only when enabled
+    const {default: localtunnel} = await import('localtunnel');
     let subdomain = await cache.get('localtunnel:subdomain');
     tunnel = await localtunnel({port: config.port, subdomain});
     await cache.set('localtunnel:subdomain', tunnel.clientId, {ttl: 86400*365});

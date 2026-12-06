@@ -92,7 +92,7 @@ chmod +x ./cli.sh && ./cli.sh install
 
 ## Manual installation
 
-**You must have a Jackett instance installed for manual installation. Node.js 20.11 or newer is required.**
+**You must have a Jackett instance installed for manual installation. Node.js 22.13 or newer is required (24 recommended).**
 
 ```sh
 # Clone the repo
