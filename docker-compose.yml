@@ -1,4 +1,12 @@
 name: jackettio
+
+# Logs are rotated: 3 files of 10 MB at most per container
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
 
   flaresolverr:
@@ -11,6 +19,7 @@ services:
     networks:
       - jackettio
     restart: unless-stopped
+    logging: *logging
 
   jackett:
     image: lscr.io/linuxserver/jackett:latest
@@ -23,6 +32,7 @@ services:
     networks:
       - jackettio
     restart: unless-stopped
+    logging: *logging
     volumes:
       - jackett-config:/config
       - jackett-downloads:/downloads
@@ -40,6 +50,7 @@ services:
     networks:
       - jackettio
     restart: unless-stopped
+    logging: *logging
     volumes:
       - jackettio-data:/data
     

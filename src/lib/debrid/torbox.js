@@ -2,8 +2,6 @@ import {createHash} from 'crypto';
 import {ERROR} from './const.js';
 
 const API_URL = 'https://api.torbox.app/v1/api';
-// Search API: torrents indexed by TorBox, by IMDb ID (paid plans)
-const SEARCH_URL = 'https://search-api.torbox.app';
 const REQUEST_TIMEOUT_MS = 30e3;
 const CHECK_CACHED_CHUNK = 100;
 // Errors returned in the "error" field of the TorBox API
@@ -62,38 +60,6 @@ export default class TorBox {
       }));
       return true;
     });
-  }
-
-  /**
-   * Torrents indexed by TorBox for a movie or an episode.
-   * @returns {Promise<Array<{name, hash, magnet, size, seeders, cached, owned}>>}
-   */
-  async searchTorrents({imdbId, season, episode}){
-    if(!imdbId)return [];
-    const query = {check_cache: 'true', check_owned: 'true'};
-    if(season)query.season = season;
-    if(episode)query.episode = episode;
-    const url = `${SEARCH_URL}/torrents/imdb:${encodeURIComponent(imdbId)}?${new URLSearchParams(query).toString()}`;
-    const res = await fetch(url, {
-      headers: {'accept': 'application/json', 'authorization': `Bearer ${this.#apiKey}`, 'user-agent': 'jackettio'},
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-    });
-    const data = await res.json().catch(() => ({}));
-    if(!data.success){
-      throw new Error(`TorBox search: ${data.error || ''} ${data.detail || data.message || `status ${res.status}`}`.trim());
-    }
-    return (data.data?.torrents || [])
-      .filter(torrent => torrent?.hash && (torrent.raw_title || torrent.title))
-      .map(torrent => ({
-        name: torrent.raw_title || torrent.title,
-        hash: `${torrent.hash}`.toLowerCase(),
-        magnet: torrent.magnet || `magnet:?xt=urn:btih:${torrent.hash}`,
-        size: torrent.size || 0,
-        seeders: torrent.last_known_seeders ?? torrent.seeders ?? 0,
-        peers: torrent.last_known_peers ?? torrent.peers ?? 0,
-        cached: !!torrent.cached,
-        owned: !!torrent.owned
-      }));
   }
 
   /**

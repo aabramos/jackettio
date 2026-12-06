@@ -13,6 +13,7 @@ import {getIndexers} from './lib/jackett.js';
 import * as jackettio from "./lib/jackettio.js";
 import {decodeUserConfig, isPublicIp} from './lib/util.js';
 import {getStatus, renderStatus} from './lib/status.js';
+import log from './lib/log.js';
 
 // Express application (routes). The server is started by index.js.
 
@@ -87,6 +88,13 @@ const downloadLimiter = rateLimit({
 app.set('trust proxy', config.trustProxy);
 app.disable('x-powered-by');
 
+// Addon URLs contain the user config (debrid API key): pages never send them to other sites as referrer
+app.use((req, res, next) => {
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  next();
+});
+
 app.use((req, res, next) => {
   req.clientIp = req.ip;
   if(config.trustCfIpHeader && req.get('CF-Connecting-IP')){
@@ -141,7 +149,7 @@ if(config.statusPage){
 }
 
 app.use((req, res, next) => {
-  console.log(`${req.method} ${req.path.replace(/\/eyJ[\w=+\-]+/g, '/*******************')}`);
+  log.info(`${req.method} ${req.path.replace(/\/eyJ[\w=+\-]+/g, '/*******************')}`);
   next();
 });
 
@@ -201,7 +209,7 @@ app.get("/:userConfig?/manifest.json", async(req, res) => {
       const debridInstance = debrid.instance(decodeUserConfig(req.params.userConfig));
       manifest.name += ` ${debridInstance.shortName}`;
     }catch(err){
-      console.log(`manifest: ${err.message || err}`);
+      log.warn(`manifest: ${err.message || err}`);
     }
   }
   respond(res, manifest);
@@ -226,7 +234,7 @@ app.get("/:userConfig/stream/:type/:id.json", limiter, async(req, res) => {
 
   }catch(err){
 
-    console.log(req.params.id, err.message || err);
+    log.warn(req.params.id, err.message || err);
     return respond(res, {streams: []});
 
   }
@@ -264,12 +272,12 @@ app.use('/:userConfig/download/:type/:id/:torrentId/:name?', downloadLimiter, as
 
     const parsed = new URL(url);
     const cut = (value) => value ? `${value.slice(0, 5)}******${value.slice(-5)}` : '';
-    console.log(`${req.params.id} : Redirect: ${parsed.protocol}//${parsed.host}${cut(parsed.pathname)}${cut(parsed.search)}`);
+    log.info(`${req.params.id} : Redirect: ${parsed.protocol}//${parsed.host}${cut(parsed.pathname)}${cut(parsed.search)}`);
     res.redirect(302, url);
 
   }catch(err){
 
-    console.log(req.params.id, err.message || err);
+    log.warn(req.params.id, err.message || err);
     res.redirect(302, `/videos/${ERROR_VIDEOS[err.message] || 'error'}.mp4`);
 
   }
@@ -285,7 +293,7 @@ app.use((req, res) => {
 });
 
 app.use((err, req, res, next) => {
-  console.error(err.stack)
+  log.error(err.stack)
   if (req.xhr) {
     res.status(500).send({ error: 'Something broke!' })
   } else {

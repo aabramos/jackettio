@@ -47,8 +47,8 @@ ${['fast', 'slow'].map(id => `<indexer id="${id}" configured="true"><title>${id}
 <categories><category id="5000" name="TV"/></categories></caps></indexer>`).join('\n')}</indexers>`;
 
 const CINEMETA = {meta: {
-  name: 'Quillmoor', releaseInfo: '2022-', imdb_id: 'tt99999901',
-  videos: [1, 2].flatMap(season => Array.from({length: 10}, (_, i) => ({season, number: i + 1, id: `tt99999901:${season}:${i + 1}`})))
+  name: 'Quillmoor', releaseInfo: '2022-', imdb_id: 'tt99999901', description: 'A long description',
+  videos: [1, 2].flatMap(season => Array.from({length: 10}, (_, i) => ({season, number: i + 1, id: `tt99999901:${season}:${i + 1}`, overview: 'Episode summary', thumbnail: 'https://img/x.jpg'})))
 }};
 
 const xml = (body) => new Response(body, {headers: {'content-type': 'application/xml'}});
@@ -120,8 +120,8 @@ test('labels and filters', async () => {
 
 test('stale results are served immediately and refreshed in the background', async () => {
   const indexer = {id: 'fast', searching: {series: {available: true, supportedParams: ['q']}}};
-  const key = 'jackettItems:4:fast:serie:Stale Show';
-  const staleItem = {title: 'Stale Show S01 1080p', guid: 'stale', size: '1', link: 'magnet:?xt=urn:btih:' + hash('stale'), 'torznab:attr': []};
+  const key = 'jackettItems:5:fast:serie:Stale Show';
+  const staleItem = {name: 'Stale Show S01 1080p', guid: 'stale', size: 1, link: 'magnet:?xt=urn:btih:' + hash('stale')};
   await cache.set(key, {items: [staleItem], freshUntil: Date.now() - 1000}, {ttl: 3600});
 
   const before = calls.length;
@@ -132,7 +132,7 @@ test('stale results are served immediately and refreshed in the background', asy
   assert.ok(calls.slice(before).some(url => url.searchParams.get('q') == 'Stale Show'), 'background refresh not started');
   const refreshed = await cache.get(key);
   assert.ok(refreshed.freshUntil > Date.now());
-  assert.ok(refreshed.items.some(item => item.title == FAST[0]));
+  assert.ok(refreshed.items.some(item => item.name == FAST[0]));
 });
 
 test('identical concurrent searches share one request', async () => {
@@ -140,4 +140,35 @@ test('identical concurrent searches share one request', async () => {
   const before = calls.length;
   await Promise.all([1, 2, 3].map(() => jackett.searchSerieTorrents({indexer, name: 'Shared Search'})));
   assert.equal(calls.slice(before).filter(url => url.searchParams.get('q') == 'Shared Search').length, 1);
+});
+
+test('search results are cached with only the used fields, and give the same torrents', async () => {
+  const indexer = {id: 'fast', searching: {series: {available: true, supportedParams: ['q']}}};
+  const fresh = await jackett.searchSerieTorrents({indexer, name: 'Compact Show'});
+  const before = calls.length;
+  const cached = await jackett.searchSerieTorrents({indexer, name: 'Compact Show'});
+  assert.equal(calls.length, before, 'the second search should come from the cache');
+  assert.deepEqual(cached, fresh);
+
+  const first = cached.find(item => item.name == FAST[0]);
+  assert.equal(first.guid, hash(FAST[0]));
+  assert.equal(first.id, crypto.createHash('sha1').update(hash(FAST[0])).digest('hex'));
+  assert.equal(first.link, `http://jackett.test/dl/fast/${hash(FAST[0])}`);
+  assert.ok(first.magnetUrl.startsWith('magnet:?xt=urn:btih:'));
+  assert.equal(first.infoHash, hash(FAST[0]));
+  assert.equal(first.indexerId, 'fast');
+  assert.equal(first.seeders, 50);
+  assert.equal(first.size, 2e9);
+  assert.equal(first.type, 'public');
+
+  const entry = await cache.get('jackettItems:5:fast:serie:Compact Show');
+  assert.deepEqual(Object.keys(entry.items[0]).sort(), ['guid', 'infoHash', 'link', 'magnetUrl', 'name', 'seeders', 'size', 'type']);
+});
+
+test('series metadata is cached without descriptions and pictures', async () => {
+  await jackettio.getStreams({...userConfig}, 'series', 'tt99999901:1:4', 'http://addon.test');
+  const cached = await cache.get('cinemeta:2:series:tt99999901');
+  assert.equal(cached.meta.name, 'Quillmoor');
+  assert.equal(cached.meta.description, undefined);
+  assert.deepEqual(cached.meta.videos[0], {season: 1, number: 1, id: 'tt99999901:1:1'});
 });

@@ -3,6 +3,7 @@ import {Parser} from 'xml2js';
 import config from './config.js';
 import cache from './cache.js';
 import {numberPad, parseWords} from './util.js';
+import log from './log.js';
 
 const CATEGORY = {
   MOVIE: 2000,
@@ -86,7 +87,7 @@ function tvSearchParams(indexer, name, imdbId, extra){
 async function search(indexer, key, params){
 
   const indexerId = indexer?.id || indexer || 'all';
-  const cacheKey = `jackettItems:4:${indexerId}:${key}`;
+  const cacheKey = `jackettItems:5:${indexerId}:${key}`;
   const entry = await cache.get(cacheKey);
 
   let items;
@@ -96,12 +97,12 @@ async function search(indexer, key, params){
   }else if(validEntry && entry.items.length){
     // Stale: answer now, refresh in the background
     items = entry.items;
-    fetchItems(indexerId, cacheKey, params).catch(err => console.log(`Background refresh failed for ${indexerId}: ${err.message || err}`));
+    fetchItems(indexerId, cacheKey, params).catch(err => log.warn(`Background refresh failed for ${indexerId}: ${err.message || err}`));
   }else{
     items = await fetchItems(indexerId, cacheKey, params);
   }
 
-  return normalizeItems(items, indexerId);
+  return items.map(item => createTorrentItem(expandItem(item, indexerId)));
 
 }
 
@@ -109,13 +110,38 @@ function fetchItems(indexerId, cacheKey, params){
   if(inflight.has(cacheKey))return inflight.get(cacheKey);
   const promise = (async () => {
     const res = await jackettApi(`/api/v2.0/indexers/${indexerId}/results/torznab/api`, params);
-    const items = forceArray(res?.rss?.channel?.item || []).filter(Boolean);
+    const items = normalizeItems(res?.rss?.channel?.item || [], indexerId).map(item => compactItem(item, indexerId));
     const freshUntil = Date.now() + (items.length ? FRESH_MS_FOUND : FRESH_MS_EMPTY);
     await cache.set(cacheKey, {items, freshUntil}, {ttl: items.length ? CACHE_TTL_STALE : FRESH_MS_EMPTY / 1000});
     return items;
   })().finally(() => inflight.delete(cacheKey));
   inflight.set(cacheKey, promise);
   return promise;
+}
+
+/**
+ * Search results are cached with only the fields Jackettio uses (about 3 times smaller than the Jackett item).
+ * Values that can be found again are left out: guid equal to the link, link equal to the magnet, empty values.
+ */
+function compactItem(item, indexerId){
+  const compact = {
+    name: item.name,
+    guid: item.guid !== item.link ? item.guid : undefined,
+    indexerId: item.indexerId !== indexerId ? item.indexerId : undefined,
+    size: item.size,
+    link: item.link !== item.magnetUrl ? item.link : undefined,
+    seeders: item.seeders,
+    peers: item.peers,
+    infoHash: item.infoHash,
+    magnetUrl: item.magnetUrl,
+    type: item.type
+  };
+  return Object.fromEntries(Object.entries(compact).filter(([, value]) => value !== undefined && value !== '' && value !== 0));
+}
+
+function expandItem(item, indexerId){
+  const link = item.link ?? item.magnetUrl ?? '';
+  return {...item, link, guid: item.guid ?? link, indexerId: item.indexerId ?? indexerId};
 }
 
 async function jackettApi(path, query){
@@ -152,30 +178,32 @@ async function jackettApi(path, query){
 // XML values with attributes are parsed as {_: value, ...attributes}
 const text = (value) => `${(value && typeof value === 'object' ? value._ : value) ?? ''}`.trim();
 
+// Jackett items with the values used by Jackettio (arguments of createTorrentItem)
 function normalizeItems(items, indexerId){
   return forceArray(items).filter(item => item && text(item.title)).map(item => {
     item = mergeDollarKeys(item);
     const attr = forceArray(item['torznab:attr'] || []).reduce((obj, item) => {
-      obj[item.name] = item.value;
+      if(item?.name)obj[item.name] = item.value;
       return obj;
     }, {});
-    return createTorrentItem({
+    const link = text(item.link) || text(attr.magneturl);
+    return {
       name: text(item.title),
-      guid: text(item.guid) || text(item.link) || text(item.title),
-      indexerId: item.jackettindexer?.id || indexerId,
-      size: text(item.size),
-      link: text(item.link) || attr.magneturl || '',
-      seeders: attr.seeders,
-      peers: attr.peers,
-      infoHash: attr.infohash,
-      magnetUrl: attr.magneturl,
-      type: item.type
-    });
+      guid: text(item.guid) || link || text(item.title),
+      indexerId: text(item.jackettindexer?.id) || indexerId,
+      size: parseInt(text(item.size)) || 0,
+      link,
+      seeders: parseInt(text(attr.seeders)) || 0,
+      peers: parseInt(text(attr.peers)) || 0,
+      infoHash: text(attr.infohash).toLowerCase(),
+      magnetUrl: text(attr.magneturl),
+      type: text(item.type)
+    };
   });
 }
 
 /**
- * Search result in the format used by Jackettio, whatever the source (Jackett, TorBox search ...)
+ * Search result in the format used by Jackettio (from a Jackett result or a previously played torrent)
  */
 export function createTorrentItem({name, guid, indexerId, size, link, seeders, peers, infoHash, magnetUrl, type}){
   name = `${name ?? ''}`;

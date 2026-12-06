@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'path';
 import config from './config.js';
+import log from './log.js';
 
 let ICON_LOCATION = path.join(import.meta.dirname, '../static/img/icon.png');
 
@@ -25,7 +26,7 @@ export async function download(){
   const location = `${config.dataFolder}/icon.${extension}`;
   const buffer = await res.arrayBuffer();
   await writeFile(location, new Uint8Array(buffer));
-  console.log(`Icon downloaded: ${location}`);
+  log.debug(`Icon downloaded: ${location}`);
   ICON_LOCATION = location;
   return location;
 }

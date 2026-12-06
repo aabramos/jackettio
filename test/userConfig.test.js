@@ -25,7 +25,7 @@ test('wrong types fall back to defaults', () => {
   const config = sanitizeUserConfig({
     qualities: 'all', excludeKeywords: {a: 1}, indexers: 'tgx', sortCached: [['evil', true]],
     sortUncached: [['seeders', 'true'], ['size', false], 'x'], priotizeLanguages: ['portuguese', 'klingon'],
-    hideUncached: 'yes', torboxSearch: 'true', debridApiKey: {key: 1}
+    hideUncached: 'yes', excludeLowQuality: 'true', debridApiKey: {key: 1}
   });
   assert.deepEqual(config.qualities, [0, 720, 1080]);
   assert.deepEqual(config.excludeKeywords, []);
@@ -34,7 +34,7 @@ test('wrong types fall back to defaults', () => {
   assert.deepEqual(config.sortUncached, [['seeders', true], ['size', false]]);
   assert.deepEqual(config.priotizeLanguages, ['portuguese']);
   assert.equal(config.hideUncached, false);
-  assert.equal(config.torboxSearch, true);
+  assert.equal(config.excludeLowQuality, true);
   assert.equal(config.debridApiKey, '');
   assert.deepEqual(sanitizeUserConfig({qualities: [1080, 9999, '720']}).qualities, [1080, 720]);
 });
@@ -66,4 +66,27 @@ test('util helpers', async () => {
   assert.equal(bytesToSize(1536), '1.5 KB');
   await assert.rejects(promiseTimeout(new Promise(() => {}), 20), /Max execution time/);
   assert.equal(await promiseTimeout(Promise.resolve(5), 1000), 5);
+});
+
+test('keyed lock: same key runs one at a time in order, other keys in parallel', async () => {
+  const {keyedLock} = await import('../src/lib/util.js');
+  const lock = keyedLock();
+  const events = [];
+  const task = (name, ms) => async () => {
+    events.push(`start ${name}`);
+    await new Promise(resolve => setTimeout(resolve, ms));
+    events.push(`end ${name}`);
+    return name;
+  };
+  const results = await Promise.all([
+    lock('a', task('a1', 30)),
+    lock('a', task('a2', 1)),
+    lock('b', task('b1', 1)),
+    lock('a', async () => { throw new Error('a3 failed'); }).catch(err => err.message),
+    lock('a', task('a4', 1))
+  ]);
+  assert.deepEqual(results, ['a1', 'a2', 'b1', 'a3 failed', 'a4']);
+  assert.ok(events.indexOf('end b1') < events.indexOf('end a1'), 'other keys must not wait');
+  assert.ok(events.indexOf('end a1') < events.indexOf('start a2'));
+  assert.ok(events.indexOf('end a2') < events.indexOf('start a4'));
 });

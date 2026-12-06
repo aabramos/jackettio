@@ -35,8 +35,8 @@ const KIKO_RELEASES = [
 ];
 const partFiles = (count) => Array.from({length: count}, (_, i) => ({name: `[Grp] Kiko - ${String(i + 1).padStart(2, '0')} [1080p].mkv`, size: 1e9 + i}));
 
-// Only found by the TorBox search
-const TORBOX_ONLY = 'The Keeper of the Crowns The Crowns of Dawn S02E02 2160p WEB-DL DV HDR10 H265-TBONLY';
+// In the TorBox account, still downloading
+const OWNED_DOWNLOADING = 'The Keeper of the Crowns The Crowns of Dawn S02E02 2160p WEB-DL DV HDR10 H265-TBONLY';
 
 const files = (season, episodes) => episodes.map(e => ({
   name: `Crowns.of.Dawn/The.Crowns.of.Dawn.S0${season}E0${e}.1080p.mkv`,
@@ -102,24 +102,12 @@ globalThis.fetch = async (input, init = {}) => {
     if(url.searchParams.get('t') == 'indexers'){
       return new Response(INDEXERS, {headers: {'content-type': 'application/xml'}});
     }
-    const releases = /kiko/i.test(url.searchParams.get('q') || '') ? KIKO_RELEASES : RELEASES;
+    const releases = /kiko/i.test(url.searchParams.get('q') || '') ? KIKO_RELEASES : RELEASES.concat(OWNED_DOWNLOADING);
     return new Response(rss(releases), {headers: {'content-type': 'application/xml'}});
   }
 
   if(url.host == 'v3-cinemeta.strem.io'){
     return json(url.pathname.includes('tt99999903') ? KIKO_CINEMETA : CINEMETA);
-  }
-
-  if(url.host == 'search-api.torbox.app'){
-    assert.match(url.pathname, /^\/torrents\/imdb:tt\d+$/);
-    assert.equal(url.searchParams.get('check_owned'), 'true');
-    const releases = url.pathname.includes('tt99999902') && url.searchParams.get('season') == '2' && url.searchParams.get('episode') == '2'
-      ? [TORBOX_ONLY, RELEASES[0]]
-      : [];
-    return json({success: true, data: {torrents: releases.map(title => ({
-      hash: hash(title), raw_title: title, title, magnet: `magnet:?xt=urn:btih:${hash(title)}`,
-      size: 3e9, last_known_seeders: 12, cached: false, owned: false
-    }))}});
   }
 
   if(url.host == 'api.torbox.app'){
@@ -134,7 +122,7 @@ globalThis.fetch = async (input, init = {}) => {
       return json({success: true, data: [
         {id: 7, hash: hash(RELEASES[4]), download_finished: true, download_present: true,
           files: [{id: 0, name: 'Crowns/The.Crowns.of.Dawn.S02E02.1080p.HEVC.mkv', short_name: 'The.Crowns.of.Dawn.S02E02.1080p.HEVC.mkv', size: 9e8}]},
-        {id: 8, hash: hash(TORBOX_ONLY), download_finished: false, download_present: false, progress: 0.4, files: []}
+        {id: 8, hash: hash(OWNED_DOWNLOADING), download_finished: false, download_present: false, progress: 0.4, files: []}
       ]});
     }
     if(route == '/torrents/createtorrent'){
@@ -247,21 +235,6 @@ test('anime: part-named packs are shown as unverified after verified releases', 
   assert.doesNotMatch(streams[0].title, /❔/);
 });
 
-test('TorBox search results are merged and validated like Jackett results', async () => {
-  const streams = await jackettio.getStreams({...userConfig}, 'series', 'tt99999902:2:2', 'http://addon.test');
-  const titles = streams.map(stream => stream.title.split('\n')[0]);
-
-  const torboxOnly = streams.find(stream => stream.title.startsWith(TORBOX_ONLY));
-  assert.ok(torboxOnly, 'TorBox search result missing');
-  assert.match(torboxOnly.title, /⚙️ torbox/);
-  // The season 3 release also returned by TorBox is still rejected
-  assert.ok(!titles.includes(RELEASES[0]));
-
-  // Can be disabled
-  const withoutSearch = await jackettio.getStreams({...userConfig, torboxSearch: false}, 'series', 'tt99999902:2:2', 'http://addon.test');
-  assert.ok(!withoutSearch.some(stream => stream.title.startsWith(TORBOX_ONLY)));
-});
-
 test('torrents in the TorBox account: downloaded ones are instant, others come first among uncached', async () => {
   const streams = await jackettio.getStreams({...userConfig}, 'series', 'tt99999902:2:2', 'http://addon.test');
 
@@ -270,7 +243,7 @@ test('torrents in the TorBox account: downloaded ones are instant, others come f
   assert.match(downloaded.title, /📥 Already in your debrid account/);
   assert.match(downloaded.title, /📄 The\.Crowns\.of\.Dawn\.S02E02\.1080p\.HEVC\.mkv/);
 
-  const downloading = streams.find(stream => stream.title.startsWith(TORBOX_ONLY));
+  const downloading = streams.find(stream => stream.title.startsWith(OWNED_DOWNLOADING));
   assert.match(downloading.name, /⬇️/);
   // First uncached torrent, after the release of the previous episode (set by an earlier test)
   assert.equal(streams.find(stream => stream.name.includes('⬇️') && !stream.title.includes('▶️')), downloading);

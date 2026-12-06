@@ -13,6 +13,9 @@ export default {
   dataFolder: process.env.DATA_FOLDER || '/tmp',
   // Cache configuration
   cacheType: process.env.CACHE_TYPE || 'sqlite', // 'sqlite' or 'redis'
+  // Maximum size of the SQLite cache in MB (0 = no limit). Checked every hour: the entries closest to expiring are removed first.
+  // With Redis, use its own maxmemory setting instead.
+  cacheMaxMb: Math.max(0, parseFloat(process.env.CACHE_MAX_MB || 1024) || 0),
   redisHost: process.env.REDIS_HOST || 'localhost',
   redisPort: parseInt(process.env.REDIS_PORT || 6379),
   redisDb: parseInt(process.env.REDIS_DB || 0),
@@ -64,8 +67,6 @@ export default {
     excludeKeywords: commaListToArray(process.env.DEFAULT_EXCLUDE_KEYWORDS || ''),
     // Hide camera recordings and screeners (CAM, TS, TC, SCR ...)
     excludeLowQuality: (process.env.DEFAULT_EXCLUDE_LOW_QUALITY || 'true') === 'true',
-    // TorBox only: also search TorBox's own torrent index (paid plans)
-    torboxSearch: (process.env.DEFAULT_TORBOX_SEARCH || 'true') === 'true',
     // Maximum size of the played file in GB, 0 = no limit
     maxFileSizeGb: parseFloat(process.env.DEFAULT_MAX_FILE_SIZE_GB || 0),
     maxTorrents: parseInt(process.env.DEFAULT_MAX_TORRENTS || 8),

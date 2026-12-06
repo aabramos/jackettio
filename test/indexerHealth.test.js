@@ -23,7 +23,9 @@ const JACKETT_ERROR = `<?xml version="1.0" encoding="UTF-8"?><error code="900" d
 const searched = [];
 const logs = [];
 const originalLog = console.log;
-console.log = (...args) => { logs.push(args.join(' ')); };
+const originalWarn = console.warn;
+// Warnings and info lines are both captured
+console.log = console.warn = (...args) => { logs.push(args.join(' ')); };
 
 globalThis.fetch = async (input) => {
   const url = new URL(typeof input === 'string' ? input : input.url);
@@ -67,4 +69,5 @@ test('a failing indexer is skipped after the failure limit, then retried after t
   assert.ok(failureLogs.length > 0);
   assert.ok(failureLogs.every(line => !line.includes('stack trace') && line.includes('The tracker seems to be down')), failureLogs[0]);
   console.log = originalLog;
+  console.warn = originalWarn;
 });

@@ -66,5 +66,12 @@ test('redirect to a magnet, invalid answers, too big files', async () => {
   responses = {'http://jackett/dl/5': () => new Response('x', {headers: {'content-type': 'application/x-bittorrent', 'content-length': `${50 * 1024 * 1024}`}})};
   await assert.rejects(torrentInfos.get({id: 'big', link: 'http://jackett/dl/5', type: 'private'}), /too big/);
 
+  // No content-length: the download stops once over the limit
+  let sent = 0;
+  const endless = new ReadableStream({pull(controller){ sent += 1024 * 1024; controller.enqueue(new Uint8Array(1024 * 1024)); }});
+  responses = {'http://jackett/dl/6': () => new Response(endless, {headers: {'content-type': 'application/x-bittorrent'}})};
+  await assert.rejects(torrentInfos.get({id: 'endless', link: 'http://jackett/dl/6', type: 'private'}), /too big/);
+  assert.ok(sent < 20 * 1024 * 1024, `${sent} bytes read`);
+
   await assert.rejects(torrentInfos.getById('missing'), /expired/);
 });

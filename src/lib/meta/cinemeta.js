@@ -1,5 +1,18 @@
 import cache from '../cache.js';
 
+// Only the values used by Jackettio are cached: a long series answer (all episodes with their
+// descriptions and pictures) is several hundred KB.
+const compactMeta = (data) => {
+  const meta = data?.meta;
+  if(!meta)return {meta: null};
+  return {meta: {
+    name: meta.name,
+    releaseInfo: meta.releaseInfo,
+    imdb_id: meta.imdb_id,
+    ...(Array.isArray(meta.videos) ? {videos: meta.videos.map(({season, number, id}) => ({season, number, id}))} : {})
+  }};
+};
+
 export default class Cinemeta {
 
   static id = 'cinemeta';
@@ -7,7 +20,7 @@ export default class Cinemeta {
 
   async getMovieById(id){
     
-    const data = await this.#request('GET', `/meta/movie/${id}.json`, {}, {key: id, ttl: 3600*3});
+    const data = await this.#request('GET', `/meta/movie/${id}.json`, {}, {key: `movie:${id}`, ttl: 3600*3, compact: compactMeta});
     const meta = data.meta;
     if(!meta){
       throw new Error(`Cinemeta: movie ${id} not found`);
@@ -27,7 +40,7 @@ export default class Cinemeta {
 
   async getEpisodeById(id, season, episode){
 
-    const data = await this.#request('GET', `/meta/series/${id}.json`, {}, {key: id, ttl: 3600*3});
+    const data = await this.#request('GET', `/meta/series/${id}.json`, {}, {key: `series:${id}`, ttl: 3600*3, compact: compactMeta});
     const meta = data.meta;
     if(!meta){
       throw new Error(`Cinemeta: series ${id} not found`);
@@ -61,7 +74,7 @@ export default class Cinemeta {
 
   async #request(method, path, opts, cacheOpts){
 
-    cacheOpts = Object.assign({key: '', ttl: 0}, cacheOpts || {});
+    cacheOpts = Object.assign({key: '', ttl: 0, compact: null}, cacheOpts || {});
     opts = opts || {};
     opts = Object.assign(opts, {
       method,
@@ -73,7 +86,7 @@ export default class Cinemeta {
     let data;
 
     if(cacheOpts.key){
-      data = await cache.get(`cinemeta:${cacheOpts.key}`);
+      data = await cache.get(`cinemeta:2:${cacheOpts.key}`);
       if(data)return data;
     }
 
@@ -83,11 +96,13 @@ export default class Cinemeta {
     data = await res.json();
 
     if(!res.ok){
-      throw new Error(`Invalid Cinemeta api result: ${JSON.stringify(data)}`);
+      throw new Error(`Invalid Cinemeta api result: ${JSON.stringify(data).slice(0, 200)}`);
     }
 
+    if(cacheOpts.compact)data = cacheOpts.compact(data);
+
     if(data && cacheOpts.key && cacheOpts.ttl > 0){
-      await cache.set(`cinemeta:${cacheOpts.key}`, data, {ttl: cacheOpts.ttl})
+      await cache.set(`cinemeta:2:${cacheOpts.key}`, data, {ttl: cacheOpts.ttl})
     }
 
     return data;

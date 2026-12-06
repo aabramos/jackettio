@@ -3,6 +3,7 @@ import cache from './cache.js';
 import {getIndexers} from './jackett.js';
 import {getIndexerHealth} from './jackettio.js';
 import {bytesToSize} from './util.js';
+import {level as logLevel} from './log.js';
 
 const startedAt = Date.now();
 
@@ -33,7 +34,6 @@ export async function getStatus(version){
     };
   };
 
-  const indexerIds = new Set(indexers.map(indexer => indexer.id));
   return {
     version,
     startedAt,
@@ -44,14 +44,13 @@ export async function getStatus(version){
       movies: indexer.searching.movie.available,
       series: indexer.searching.series.available
     })),
-    // Sources that are not Jackett indexers (TorBox search ...)
-    sources: Object.keys(health).filter(id => !indexerIds.has(id)).map(id => describe(id, id)),
     cache: await cache.stats().catch(err => ({error: `${err.message || err}`})),
     settings: {
       indexerGraceSec: config.indexerGraceSec,
       indexerFailureLimit: config.indexerFailureLimit,
       indexerCooldownSec: config.indexerCooldownSec,
-      slowIndexerSec: config.slowIndexerDuration / 1000
+      slowIndexerSec: config.slowIndexerDuration / 1000,
+      logLevel
     }
   };
 }
@@ -97,7 +96,11 @@ export function renderStatus(status, addonName){
     <tbody>${items.map(row).join('')}</tbody></table></div>` : '<p class="text-muted">None</p>';
   const cacheInfo = status.cache.error
     ? `<span class="text-danger">${escapeHtml(status.cache.error)}</span>`
-    : `${escapeHtml(status.cache.type)}, ${status.cache.entries} entries${status.cache.sizeBytes ? `, ${escapeHtml(bytesToSize(status.cache.sizeBytes))}` : ''}`;
+    : [
+      `${escapeHtml(status.cache.type)}, ${status.cache.entries} entries`,
+      status.cache.sizeBytes ? `${escapeHtml(bytesToSize(status.cache.sizeBytes))} on disk` : '',
+      status.cache.maxBytes ? `limit ${escapeHtml(bytesToSize(status.cache.maxBytes))} (${Math.round(100 * status.cache.usedBytes / status.cache.maxBytes)}% used)` : ''
+    ].filter(Boolean).join(', ');
   return `<!doctype html>
 <html lang="en" data-bs-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(addonName)} status</title><link rel="icon" href="/icon"><link href="/css/bootstrap.min.css" rel="stylesheet">
@@ -110,7 +113,6 @@ export function renderStatus(status, addonName){
   <div class="col-md-6"><div class="p-3 rounded bg-dark-subtle"><div class="small text-muted">Cache</div>${cacheInfo}</div></div>
 </div>
 <h5>Indexers</h5>${table(status.indexers)}
-<h5 class="mt-4">Other sources</h5>${table(status.sources)}
 <p class="small text-muted mt-4">Health is kept in memory since the last restart. An indexer is skipped for ${Math.round(status.settings.indexerCooldownSec / 60)} min after ${status.settings.indexerFailureLimit} failed or slow (over ${status.settings.slowIndexerSec}s) searches in a row.</p>
 </div></body></html>`;
 }

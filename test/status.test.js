@@ -47,6 +47,8 @@ test('status page shows indexer health and cache, without secrets', async () => 
 
   const html = renderStatus(status, 'Jackettio');
   assert.match(html, /Skipped until/);
+  assert.match(html, /limit 1 GB \(\d+% used\)/);
+  assert.equal(status.settings.logLevel, 'info');
   assert.match(html, /Good &lt;b&gt;/, 'indexer titles must be escaped');
   const all = html + JSON.stringify(status);
   assert.doesNotMatch(all, /secret-jackett-key|secret-debrid-key/);

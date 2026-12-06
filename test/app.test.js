@@ -42,7 +42,6 @@ globalThis.fetch = async (input, init) => {
     return json({meta: {name: 'Quillmoor', releaseInfo: '2022-', imdb_id: 'tt99999901',
       videos: [1, 2].flatMap(season => Array.from({length: 10}, (_, i) => ({season, number: i + 1})))}});
   }
-  if(url.host == 'search-api.torbox.app')return json({success: true, data: {torrents: []}});
   if(url.host == 'api.torbox.app'){
     const route = url.pathname.replace('/v1/api', '');
     if(route == '/torrents/checkcached')return json({success: true, data: []});
@@ -66,7 +65,11 @@ const userConfig = encode({debridId: 'torbox', debridApiKey: 'secret-debrid-key'
 const get = (route) => realFetch(`${base}${route}`, {redirect: 'manual'});
 
 test('health, status and 404', async () => {
-  assert.equal((await get('/health')).status, 200);
+  const health = await get('/health');
+  assert.equal(health.status, 200);
+  // Addon URLs contain the user config: never sent as referrer
+  assert.equal(health.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(health.headers.get('x-content-type-options'), 'nosniff');
   const status = await (await get('/status.json')).json();
   assert.equal(status.jackett.ok, true);
   assert.doesNotMatch(JSON.stringify(status), /secret-jackett-key/);

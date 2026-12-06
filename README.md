@@ -37,10 +37,23 @@ Anime packs are often named after a part, without season number (`Kiko's Curious
 - Search results stay fresh for 36 hours. Older results are still shown immediately while they are refreshed in the background.
 - An indexer that fails or is slow several times in a row (`INDEXER_FAILURE_LIMIT`, default 3) is skipped for `INDEXER_COOLDOWN_SEC` (default 900 seconds), then tried again. A search slower than `SLOW_INDEXER_DURATION` (default 20 seconds) counts as slow.
 
+## Cache size and logs
+
+- The SQLite cache is limited to `CACHE_MAX_MB` (default 1024, `0` = no limit). Every hour, expired entries are removed and, when the cache is over the limit, the entries closest to expiring go first. The freed space is given back to the disk. Only the values Jackettio uses are cached (search results, series episodes), so a few hundred MB hold a lot. With Redis, set its `maxmemory` instead.
+- `LOG_LEVEL`: `error`, `warn` (problems only: indexers, debrid, Jackett), `info` (default, also requests and played streams) or `debug` (details of each search).
+- Docker keeps logs without limit by default. Add a rotation to each service of your compose file:
+
+```yaml
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+```
+
 ## TorBox
 
 - Cache check with the list of files, so the episode file is verified inside cached packs.
-- TorBox's own torrent index is searched together with Jackett (option in /configure, paid TorBox plans, `DEFAULT_TORBOX_SEARCH`). Its results are validated like the Jackett results.
 - Torrents already in your TorBox account are marked `📥 Already in your debrid account`. Downloaded ones play instantly and are shown with the cached torrents (⚡), the others come first among the uncached torrents.
 
 ## Watching a series
@@ -61,7 +74,7 @@ Release names are checked for audio languages (flags in the stream description, 
 ## Healthcheck and status page
 
 - The Docker image has a healthcheck on `/health`: `docker ps` shows the container as `healthy` or `unhealthy`.
-- `/status` shows the state of the addon: Jackett connection, each indexer (OK, failing, skipped and until when, last error), the TorBox search and the cache. `/status.json` gives the same as JSON. It shows no secret; set `STATUS_PAGE=false` to disable it.
+- `/status` shows the state of the addon: Jackett connection, each indexer (OK, failing, skipped and until when, last error) and the cache (entries, size on disk, use of the limit). `/status.json` gives the same as JSON. It shows no secret; set `STATUS_PAGE=false` to disable it.
 
 ## Recommended indexers
 
@@ -193,6 +206,7 @@ Jackettio is designed for selfhosted, whether for personal or public use. As a s
 ## Security
 
 - The addon URL contains your configuration, including your debrid API key: don't share your manifest or stream links.
+- Pages are served with `Referrer-Policy: no-referrer`, so the URL with your configuration is never sent to other sites.
 - If you host a public instance, users can enter a StremThru or MediaFlow URL that the server will call. Lock these settings with `IMMULATABLE_USER_CONFIG_KEYS=useStremThru,stremthruUrl,enableMediaFlow,mediaflowProxyUrl`, and adjust `RATE_LIMIT_WINDOW` / `RATE_LIMIT_REQUEST`.
 - `/status` shows the indexers and their errors, nothing secret. Set `STATUS_PAGE=false` to hide it.
 - Only enable `TRUST_CF_IP_HEADER` behind Cloudflare.
@@ -203,3 +217,5 @@ Jackettio is designed for selfhosted, whether for personal or public use. As a s
 npm ci
 npm test
 ```
+
+GitHub Actions runs the tests (Node 22.13 and 24) and `npm audit` on each push to `master` and on pull requests. Publishing a release runs them again before the Docker image is built: no image is published when a test fails. Dependabot opens a pull request each week for dependency, GitHub Actions and Node image updates.

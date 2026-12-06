@@ -1,6 +1,6 @@
 import {createHash} from 'crypto';
 import {ERROR} from './const.js';
-import {isVideo} from '../util.js';
+import {isVideoFile} from '../releaseParser.js';
 
 export default class RealDebrid {
 
@@ -73,9 +73,10 @@ export default class RealDebrid {
 
     if(torrent.status == 'waiting_files_selection'){
 
-      const fileIds = torrent.files.filter(file => isVideo(file.path)).map(file => file.id);
+      // Video files only (no samples, subtitles ...), or every file when the torrent has no video
+      const fileIds = torrent.files.filter(file => isVideoFile(file.path)).map(file => file.id);
       body = new FormData();
-      body.append('files', fileIds.join(','));
+      body.append('files', fileIds.length ? fileIds.join(',') : 'all');
 
       await this.#request('POST', `/torrents/selectFiles/${torrentId}`, {body});
       torrent = await this.#request('GET', `/torrents/info/${torrentId}`);

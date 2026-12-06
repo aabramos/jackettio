@@ -52,6 +52,25 @@ test('Real-Debrid: add magnet, select files, unrestrict the episode link', async
   assert.equal(calls.find(c => c.key.endsWith('unrestrict/link')).init.body.get('ip'), '1.2.3.4');
 });
 
+test('Real-Debrid: video files are selected whatever the case of their extension', async () => {
+  const rd = new RealDebrid({debridApiKey: 'k'});
+  const selections = [];
+  const run = async (files) => {
+    let selected = false;
+    mock({
+      'GET api.real-debrid.com/rest/1.0/torrents/info/RD2': () => json(selected
+        ? {id: 'RD2', status: 'downloaded', files: files.map(f => ({...f, selected: 1})), links: files.map((f, i) => `https://rd/l${i}`)}
+        : {id: 'RD2', status: 'waiting_files_selection', files}),
+      'POST api.real-debrid.com/rest/1.0/torrents/selectFiles/RD2': (url, init) => { selected = true; selections.push(init.body.get('files')); return new Response(null, {status: 204}); },
+      'POST api.real-debrid.com/rest/1.0/unrestrict/link': () => json({download: 'https://download/x'})
+    });
+    await rd.getDownload({id: 'RD2:1'});
+  };
+  await run([{id: 1, path: '/Show.S01E01.MKV', bytes: 100}, {id: 2, path: '/Show.nfo', bytes: 1}, {id: 3, path: '/Show.S01E02.Mp4', bytes: 100}]);
+  await run([{id: 1, path: '/Show.iso', bytes: 100}]);
+  assert.deepEqual(selections, ['1,3', 'all']);
+});
+
 test('Real-Debrid: errors', async () => {
   const rd = new RealDebrid({debridApiKey: 'k'});
   mock({'GET api.real-debrid.com/rest/1.0/torrents': {error: 'bad_token', error_code: 8}});
@@ -144,7 +163,7 @@ test('StremThru: cache check with files, magnet files, link generation, errors',
   await assert.rejects(st.getFilesFromHash(HASH), {message: ERROR.TWO_FACTOR_AUTH});
 });
 
-test('TorBox: queued torrent, not ready, errors, search', async () => {
+test('TorBox: queued torrent, not ready, errors', async () => {
   const tb = new TorBox({debridApiKey: 'k', ip: '8.8.8.8'});
   mock({
     'GET api.torbox.app/v1/api/torrents/mylist': {success: true, data: []},
@@ -165,15 +184,4 @@ test('TorBox: queued torrent, not ready, errors, search', async () => {
   mock({'GET api.torbox.app/v1/api/torrents/mylist': () => json({success: false, error: 'BAD_TOKEN', detail: 'Invalid'}, 403)});
   await assert.rejects(tb.getFilesFromHash(HASH), {message: ERROR.EXPIRED_API_KEY});
 
-  mock({'GET search-api.torbox.app/torrents/imdb:tt1': (url) => {
-    assert.equal(url.searchParams.get('season'), '2');
-    return json({success: true, data: {torrents: [
-      {hash: HASH.toUpperCase(), raw_title: 'Show S02E03 1080p', magnet: `magnet:?xt=urn:btih:${HASH}`, size: 5, last_known_seeders: 7, cached: true, owned: true},
-      {hash: '', raw_title: 'no hash'}
-    ]}});
-  }});
-  const results = await tb.searchTorrents({imdbId: 'tt1', season: 2, episode: 3});
-  assert.deepEqual(results, [{name: 'Show S02E03 1080p', hash: HASH, magnet: `magnet:?xt=urn:btih:${HASH}`, size: 5, seeders: 7, peers: 0, cached: true, owned: true}]);
-  mock({'GET search-api.torbox.app/torrents/imdb:tt1': () => json({success: false, error: 'PLAN_RESTRICTED_FEATURE', detail: 'Paid plans'}, 403)});
-  await assert.rejects(tb.searchTorrents({imdbId: 'tt1'}), /PLAN_RESTRICTED_FEATURE/);
 });

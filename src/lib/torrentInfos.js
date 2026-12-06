@@ -4,6 +4,7 @@ import parseTorrent from 'parse-torrent';
 import {toMagnetURI} from 'parse-torrent';
 import cache from './cache.js';
 import config from './config.js';
+import log from './log.js';
 
 const TORRENT_FOLDER = `${config.dataFolder}/torrents`;
 // .torrent files are kept 7 days (downloaded again when needed)
@@ -14,7 +15,7 @@ const INFOS_DAYS = 30;
 const MAX_TORRENT_FILE_BYTES = 10 * 1024 * 1024;
 
 export async function createTorrentFolder(){
-  return mkdir(TORRENT_FOLDER, {recursive: true}).catch(err => console.log(`Failed to create ${TORRENT_FOLDER}: ${err.message}`));
+  return mkdir(TORRENT_FOLDER, {recursive: true}).catch(err => log.warn(`Failed to create ${TORRENT_FOLDER}: ${err.message}`));
 }
 
 export async function cleanTorrentFolder(){
@@ -51,8 +52,8 @@ export async function get({link, id, magnetUrl, infoHash, name, size, type}){
     try {
 
       torrentLocation = `${TORRENT_FOLDER}/${id}.torrent`;
-      const buffer = await downloadTorrentFile({link, id, torrentLocation});
-      parseInfos = await parseTorrent(new Uint8Array(buffer));
+      const buffer = await downloadTorrentFile({link, torrentLocation});
+      parseInfos = await parseTorrent(buffer);
 
       // Private torrents are sent to the debrid as .torrent files (passkey in the trackers), never as magnets
       magnetUrl = parseInfos.private ? '' : toMagnetURI(parseInfos);
@@ -146,32 +147,45 @@ export async function getTorrentFile(infos){
 
 }
 
-async function downloadTorrentFile({link, id, torrentLocation}){
+async function downloadTorrentFile({link, torrentLocation}){
 
   const res = await fetch(link, {redirect: 'manual', signal: AbortSignal.timeout(30e3)});
+  // The body of a refused answer is not read: the connection is released
+  const refuse = (error) => {
+    res.body?.cancel().catch(() => {});
+    throw error;
+  };
 
   if(res.headers.has('location')){
-    throw Object.assign(new Error(`Redirection detected ...`), {redirection: res.headers.get('location')});
+    refuse(Object.assign(new Error(`Redirection detected ...`), {redirection: res.headers.get('location')}));
   }
 
   if(!(res.headers.get('content-type') || '').includes('application/x-bittorrent')){
-    throw new Error(`Invalid content-type: ${res.headers.get('content-type')}`);
+    refuse(new Error(`Invalid content-type: ${res.headers.get('content-type')}`));
   }
 
   if(res.status != 200){
-    throw new Error(`Invalid status: ${res.status}`);
+    refuse(new Error(`Invalid status: ${res.status}`));
   }
 
   if(parseInt(res.headers.get('content-length')) > MAX_TORRENT_FILE_BYTES){
-    throw new Error(`Torrent file too big: ${res.headers.get('content-length')} bytes`);
+    refuse(new Error(`Torrent file too big: ${res.headers.get('content-length')} bytes`));
   }
 
-  const buffer = await res.arrayBuffer();
-  if(buffer.byteLength > MAX_TORRENT_FILE_BYTES){
-    throw new Error(`Torrent file too big: ${buffer.byteLength} bytes`);
+  // Read with a size limit: an answer without content-length could be endless
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of res.body){
+    size += chunk.byteLength;
+    if(size > MAX_TORRENT_FILE_BYTES){
+      refuse(new Error(`Torrent file too big: over ${MAX_TORRENT_FILE_BYTES} bytes`));
+    }
+    chunks.push(chunk);
   }
+  const buffer = Buffer.concat(chunks);
+
   if(torrentLocation){
-    await writeFile(torrentLocation, new Uint8Array(buffer)).catch(err => console.log(`Failed to save torrent file: ${err.message}`));
+    await writeFile(torrentLocation, buffer).catch(err => log.warn(`Failed to save torrent file: ${err.message}`));
   }
   return buffer;
 

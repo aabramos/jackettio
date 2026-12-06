@@ -4,7 +4,7 @@ import config from './config.js';
 // Every value is checked and converted to the expected type, with limits.
 
 const SORT_KEYS = ['quality', 'size', 'seeders'];
-const BOOLEAN_KEYS = ['hideUncached', 'forceCacheNextEpisode', 'excludeLowQuality', 'torboxSearch', 'useStremThru', 'enableMediaFlow'];
+const BOOLEAN_KEYS = ['hideUncached', 'forceCacheNextEpisode', 'excludeLowQuality', 'useStremThru', 'enableMediaFlow'];
 const STRING_KEYS = ['debridId', 'debridApiKey', 'stremthruStore', 'passkey', 'metaLanguage', 'mediaflowApiPassword', 'mediaflowPublicIp', 'ip'];
 const URL_KEYS = ['stremthruUrl', 'mediaflowProxyUrl'];
 const MAX_STRING = 2000;

@@ -1,9 +1,16 @@
 import crypto from 'crypto';
 import { URL } from 'url';
 import path from 'path';
+import {isIP} from 'node:net';
 import cache from './cache.js';
+import {isPublicIp} from './util.js';
+import log from './log.js';
 
-const PRIVATE_CIDR = /^(10\.|127\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)/;
+// A proxy on the local network can't tell its public IP through this request
+const isLocalHost = (hostname) => {
+  const host = hostname.replace(/^\[|\]$/g, '');
+  return host == 'localhost' || host.endsWith('.local') || (isIP(host) > 0 && !isPublicIp(host));
+};
 
 function getTextHash(text) {
   return crypto.createHash('sha256').update(text).digest('hex');
@@ -19,8 +26,7 @@ async function getMediaflowProxyPublicIp(userConfig) {
   } catch (err) {
     return null;
   }
-  if (PRIVATE_CIDR.test(parsedUrl.hostname)) {
-    // MediaFlow proxy URL is a private IP address
+  if (isLocalHost(parsedUrl.hostname)) {
     return null;
   }
 
@@ -50,7 +56,7 @@ async function getMediaflowProxyPublicIp(userConfig) {
       return publicIp;
     }
   } catch (error) {
-    console.error(`MediaFlow public IP: ${error.message || error}`);
+    log.warn(`MediaFlow public IP: ${error.message || error}`);
   }
 
   return null;
