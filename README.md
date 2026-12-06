@@ -76,14 +76,14 @@ Release names are checked for audio languages (flags in the stream description, 
 - The Docker image has a healthcheck on `/health`: `docker ps` shows the container as `healthy` or `unhealthy`.
 - `/status` shows the state of the addon: Jackett connection, each indexer (OK, failing, skipped and until when, last error) and the cache (entries, size on disk, use of the limit). `/status.json` gives the same as JSON. It shows no secret; set `STATUS_PAGE=false` to disable it.
 
-## Recommended indexers
+## Choosing indexers
 
-Fewer good indexers are faster than many: about 6 to 8 is enough. Use `/status` to spot the ones that keep failing.
+Fewer good indexers are faster than many: about 6 to 8 is enough. Use `/status` to spot the ones that keep failing. Indexers that work well with Jackettio:
 
-- **Movies and series:** The Pirate Bay, Knaben (searches several sites, including 1337x), TheRARBG, TorrentGalaxy
-- **Series:** EZTV
-- **Anime:** Nyaa.si, plus Anime Tosho or SubsPlease
-- **Avoid:** indexers protected by Cloudflare without a working FlareSolverr (1337x), clones (kickasstorrents.*, ExtraTorrent.st), DHT indexes without categories (TorrentKitty, MagnetDownload, BTdirectory ...), and indexers that are not about video.
+- answer through an API rather than web pages, and give the info hash of each release (no extra download, instant debrid cache check);
+- are not protected by Cloudflare, or you run a working FlareSolverr;
+- have categories and real release names: DHT indexes without categories and clones of other sites return many wrong or fake results;
+- cover what you watch: general indexers for movies and series, specialized ones for series and anime.
 
 ## StremThru
 
@@ -210,6 +210,10 @@ Jackettio is designed for selfhosted, whether for personal or public use. As a s
 - If you host a public instance, users can enter a StremThru or MediaFlow URL that the server will call. Lock these settings with `IMMULATABLE_USER_CONFIG_KEYS=useStremThru,stremthruUrl,enableMediaFlow,mediaflowProxyUrl`, and adjust `RATE_LIMIT_WINDOW` / `RATE_LIMIT_REQUEST`.
 - `/status` shows the indexers and their errors, nothing secret. Set `STATUS_PAGE=false` to hide it.
 - Only enable `TRUST_CF_IP_HEADER` behind Cloudflare.
+
+## Disclaimer
+
+Jackettio does not host, store or distribute any content. It searches the indexers configured in your own Jackett instance and sends the results to your own debrid service. You are responsible for what you configure and watch: only use it with content you have the right to access, in compliance with the law of your country.
 
 ## Development
 
